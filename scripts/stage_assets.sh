@@ -25,7 +25,10 @@ copy_optional() {
     fi
 }
 
-# CC0 engine loops and CC BY 3.0 tire skid loop.
+# CC0 engine loops by domasx2.
+# Tire skid attribution: “Car tire squeal skid loop” by audible-edge (Tom Haigh), OpenGameArt.org.
+# Source: https://opengameart.org/content/car-tire-squeal-skid-loop
+# License: CC-BY 3.0 — https://creativecommons.org/licenses/by/3.0/ (unchanged WAV).
 for index in 0 1 2 3 4 5; do
     copy_optional "loop_${index}.wav" "$AUDIO_DIR/engine/loop_${index}.wav"
 done
