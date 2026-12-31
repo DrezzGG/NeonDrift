@@ -4,8 +4,8 @@ plugins {
 
 android {
     namespace = "com.drezz.neondrift"
-    compileSdk = 35
-    ndkVersion = "27.2.12479018"
+    compileSdk = 37
+    ndkVersion = "29.0.14206865"
 
     defaultConfig {
         applicationId = "com.drezz.neondrift"
@@ -21,7 +21,10 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags += listOf("-std=c++17", "-Wall", "-Wextra")
-                arguments += listOf("-DANDROID_STL=c++_static")
+                arguments += listOf(
+                    "-DANDROID_STL=c++_shared",
+                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+                )
             }
         }
     }
@@ -47,6 +50,10 @@ android {
         }
     }
 
+    buildFeatures {
+        prefab = true
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = false
@@ -55,5 +62,6 @@ android {
 }
 
 dependencies {
-    implementation("com.google.androidgames:game-activity:3.0.5")
+    implementation("androidx.games:games-activity:4.4.2")
+    implementation("com.google.oboe:oboe:1.11.2")
 }
