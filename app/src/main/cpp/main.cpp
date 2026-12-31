@@ -200,26 +200,21 @@ extern "C" void android_main(android_app* app) {
     const bool modelLoaded =
         loadGlbModel(assets, "models/player_car.glb", engine.playerCar);
 
-    const char* enginePaths[6] = {
-        "audio/engine/loop_0.wav",
-        "audio/engine/loop_1.wav",
-        "audio/engine/loop_2.wav",
-        "audio/engine/loop_3.wav",
-        "audio/engine/loop_4.wav",
-        "audio/engine/loop_5.wav"
-    };
+    AudioAssetMap audioMap;
+    (void)loadAudioAssetMap(assets, "audio/audio_map.json", audioMap);
+
     std::array<const AudioClip*, 6> engineClipPointers{};
     int loadedEngineLayers = 0;
 
     for (std::size_t i = 0; i < engine.engineLayers.size(); ++i) {
-        if (loadAudioClip(assets, enginePaths[i], engine.engineLayers[i])) {
+        if (loadAudioClip(assets, audioMap.engineLayers[i].c_str(), engine.engineLayers[i])) {
             engineClipPointers[i] = &engine.engineLayers[i];
             ++loadedEngineLayers;
         }
     }
 
     const bool skidLoaded = loadAudioClip(
-        assets, "audio/sfx/tires_squal_loop.wav", engine.tireSkid);
+        assets, audioMap.tireSkidLoop.c_str(), engine.tireSkid);
     engine.audio.setEngineLayers(engineClipPointers);
     engine.audio.setSkidClip(skidLoaded ? &engine.tireSkid : nullptr);
 
@@ -234,7 +229,7 @@ extern "C" void android_main(android_app* app) {
     // until its audible content is identified and assigned to a specific event.
     AAsset* unassignedSfx = assets != nullptr
         ? AAssetManager_open(
-              assets, "audio/unclassified/sfx_kart_game.mp3", AASSET_MODE_BUFFER)
+              assets, audioMap.unassignedSfx.c_str(), AASSET_MODE_BUFFER)
         : nullptr;
     if (unassignedSfx != nullptr) {
         const off_t sfxBytes = AAsset_getLength(unassignedSfx);
