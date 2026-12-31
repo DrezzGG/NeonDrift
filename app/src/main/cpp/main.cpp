@@ -40,6 +40,25 @@ std::atomic<float> gBrake{0.0f};
 std::atomic<float> gSteering{0.0f};
 std::atomic<float> gHandbrake{0.0f};
 std::atomic<int> gSelectedCarIndex{5};
+std::atomic<float> gMusicVolume{0.72f}, gGameVolume{0.88f};
+std::atomic<float> gCameraOffsetX{0.0f}, gCameraOffsetZ{0.0f};
+std::atomic<bool> gUserPaused{false}, gFxaaEnabled{true}, gMsaaEnabled{false};
+struct CarHandling { float acceleration, maxSpeed, steering, grip, mass, braking; };
+constexpr std::array<CarHandling, 25> kCarHandling = {{
+ {9.6f,25.0f,.43f,.90f,1.25f,18.0f},{7.6f,21.0f,.34f,.72f,1.55f,15.0f},
+ {8.4f,23.0f,.38f,.78f,1.38f,16.0f},{7.2f,20.0f,.31f,.68f,1.85f,14.0f},
+ {6.8f,18.0f,.29f,.62f,2.00f,13.0f},{11.6f,33.0f,.55f,1.04f,.96f,21.0f},
+ {12.8f,29.0f,.64f,1.10f,.68f,19.0f},{12.4f,28.0f,.62f,1.08f,.70f,19.0f},
+ {12.6f,30.0f,.66f,1.12f,.67f,19.0f},{12.2f,29.0f,.61f,1.06f,.71f,19.0f},
+ {12.5f,30.0f,.65f,1.11f,.68f,19.0f},{10.4f,29.0f,.48f,.98f,1.08f,20.0f},
+ {13.4f,37.0f,.60f,1.05f,.90f,22.0f},{12.9f,35.0f,.59f,1.04f,.93f,22.0f},
+ {11.3f,31.0f,.51f,1.00f,1.02f,21.0f},{9.5f,26.0f,.44f,.93f,1.20f,18.0f},
+ {9.4f,27.0f,.42f,.95f,1.42f,18.0f},{9.1f,25.0f,.41f,.91f,1.38f,17.0f},
+ {9.0f,25.0f,.44f,.91f,1.22f,18.0f},{7.7f,22.0f,.33f,.72f,1.55f,15.0f},
+ {7.0f,19.0f,.30f,.66f,1.82f,14.0f},{7.2f,20.0f,.32f,.70f,1.72f,14.0f},
+ {7.4f,21.0f,.33f,.72f,1.68f,15.0f},{7.1f,20.0f,.32f,.69f,1.76f,14.0f},
+ {8.0f,23.0f,.37f,.80f,1.42f,16.0f}
+}};
 
 constexpr std::array<const char*, 25> kCarModelNames = {
     "ambulance", "delivery-flat", "delivery", "firetruck", "garbage-truck",
@@ -82,6 +101,8 @@ struct VehicleState {
     float speed = 0.0f;
     float driftAngle = 0.0f;
     float skidAmount = 0.0f;
+    float steerAngle = 0.0f;
+    std::array<float, 4> wheelSpin{};
 };
 
 constexpr std::size_t kParticleCount = 128;
@@ -131,6 +152,13 @@ struct RendererState {
     GLint tintLocation = -1;
     GLint samplerLocation = -1;
     GLint floorModeLocation = -1;
+    GLuint sceneFramebuffer = 0, sceneColorTexture = 0, sceneDepthBuffer = 0;
+    GLuint msaaFramebuffer = 0, msaaColorBuffer = 0, msaaDepthBuffer = 0;
+    GLuint fxaaProgram = 0, fxaaVertexBuffer = 0;
+    GLint fxaaTextureLocation = -1, fxaaTexelSizeLocation = -1;
+    GLint cameraPositionLocation = -1, metallicLocation = -1, roughnessLocation = -1;
+    int frameWidth = 0, frameHeight = 0;
+    bool msaaActive = false, frameMsaaRequested = false;
     bool ready = false;
 };
 
@@ -143,7 +171,7 @@ struct EngineState {
     int selectedCarIndex = 5;
     VehicleState vehicle;
     float cameraX = 0.0f;
-    float cameraY = 14.0f;
+    float cameraY = 17.0f;
     float cameraZ = -7.0f;
     bool cameraInitialized = false;
     std::array<GpuParticle, kParticleCount> particles{};
@@ -211,12 +239,13 @@ void mat4Translation(float x, float y, float z, float output[16]) {
 
 void mat4RotationY(float angle, float output[16]) {
     mat4Identity(output);
-    const float c = std::cos(angle);
-    const float s = std::sin(angle);
-    output[0] = c;
-    output[2] = -s;
-    output[8] = s;
-    output[10] = c;
+    const float c = std::cos(angle), s = std::sin(angle);
+    output[0] = c; output[2] = -s; output[8] = s; output[10] = c;
+}
+void mat4RotationX(float angle, float output[16]) {
+    mat4Identity(output);
+    const float c = std::cos(angle), s = std::sin(angle);
+    output[5] = c; output[6] = s; output[9] = -s; output[10] = c;
 }
 
 void mat4Perspective(float fovRadians, float aspect,
@@ -287,6 +316,14 @@ void releaseRenderer(RendererState& renderer) {
     if (renderer.skidMarkBuffer != 0) glDeleteBuffers(1, &renderer.skidMarkBuffer);
     if (renderer.proceduralBuffer != 0) glDeleteBuffers(1, &renderer.proceduralBuffer);
     if (renderer.markProgram != 0) glDeleteProgram(renderer.markProgram);
+    if (renderer.fxaaProgram != 0) glDeleteProgram(renderer.fxaaProgram);
+    if (renderer.fxaaVertexBuffer != 0) glDeleteBuffers(1, &renderer.fxaaVertexBuffer);
+    if (renderer.sceneFramebuffer != 0) glDeleteFramebuffers(1, &renderer.sceneFramebuffer);
+    if (renderer.sceneColorTexture != 0) glDeleteTextures(1, &renderer.sceneColorTexture);
+    if (renderer.sceneDepthBuffer != 0) glDeleteRenderbuffers(1, &renderer.sceneDepthBuffer);
+    if (renderer.msaaFramebuffer != 0) glDeleteFramebuffers(1, &renderer.msaaFramebuffer);
+    if (renderer.msaaColorBuffer != 0) glDeleteRenderbuffers(1, &renderer.msaaColorBuffer);
+    if (renderer.msaaDepthBuffer != 0) glDeleteRenderbuffers(1, &renderer.msaaDepthBuffer);
     if (renderer.program != 0) glDeleteProgram(renderer.program);
     renderer = RendererState{};
 }
@@ -323,29 +360,39 @@ bool initializeRenderer(const ModelAsset& model,
         uniform int uHasTexture;
         uniform int uFloorMode;
         uniform vec3 uTint;
+        uniform vec3 uCameraPosition;
+        uniform float uMetallic;
+        uniform float uRoughness;
         out vec4 outColor;
+        const float PI = 3.14159265359;
         void main() {
             if (uFloorMode == 1) {
                 vec2 gridUv = vWorldPosition.xz * 0.12;
                 vec2 grid = abs(fract(gridUv - 0.5) - 0.5) / max(fwidth(gridUv), vec2(0.001));
                 float line = 1.0 - min(min(grid.x, grid.y), 1.0);
                 float reflection = 0.012 * (0.5 + 0.5 * sin(vWorldPosition.x * 0.11 + vWorldPosition.z * 0.07));
-                vec3 floorColor = uTint - vec3(line * 0.018) + vec3(reflection);
-                outColor = vec4(floorColor, 1.0);
+                outColor = vec4(uTint - vec3(line * 0.018) + vec3(reflection), 1.0);
                 return;
             }
-            vec3 baseColor = uHasTexture == 1
-                ? texture(uTexture, vTexCoord).rgb
-                : uTint;
-            vec3 normal = normalize(vNormal);
-            float light = 0.34 + 0.66 * max(
-                dot(normal, normalize(vec3(-0.35, 0.85, 0.42))), 0.0);
-            vec3 viewDirection = normalize(vec3(0.2, 10.0, -8.0) - vWorldPosition);
-            float fresnel = pow(1.0 - max(dot(normal, viewDirection), 0.0), 3.0);
-            vec3 reflected = mix(baseColor, vec3(0.48, 0.62, 0.76), fresnel * 0.13);
-            // Nearest sampling plus mild color quantization gives a crisp pixel-art material.
-            vec3 pixelColor = floor(reflected * 20.0 + 0.5) / 20.0;
-            outColor = vec4(pixelColor * light, 1.0);
+            vec3 sampled = uHasTexture == 1 ? texture(uTexture, vTexCoord).rgb : uTint;
+            vec3 albedo = pow(max(sampled, vec3(0.001)), vec3(2.2));
+            vec3 N = normalize(vNormal), V = normalize(uCameraPosition - vWorldPosition);
+            vec3 L = normalize(vec3(-0.35, 0.85, 0.42)), H = normalize(V + L);
+            float metallic = clamp(uMetallic, 0.0, 1.0), roughness = clamp(uRoughness, 0.08, 1.0);
+            float nl = max(dot(N,L),0.0), nv = max(dot(N,V),0.001);
+            float nh = max(dot(N,H),0.0), vh = max(dot(V,H),0.0);
+            float a = roughness*roughness, a2 = a*a;
+            float d0 = nh*nh*(a2-1.0)+1.0;
+            float D = a2 / max(PI*d0*d0,0.001);
+            float k = (roughness+1.0)*(roughness+1.0)*0.125;
+            float Gv = nv/(nv*(1.0-k)+k), Gl = nl/(nl*(1.0-k)+k);
+            vec3 F0 = mix(vec3(0.04),albedo,metallic);
+            vec3 F = F0+(1.0-F0)*pow(1.0-vh,5.0);
+            vec3 spec = D*Gv*Gl*F/max(4.0*nv*max(nl,0.001),0.001);
+            vec3 diffuse = (1.0-F)*(1.0-metallic)*albedo/PI;
+            vec3 color = albedo*0.25 + (diffuse+spec)*nl*2.4;
+            color = floor(color*32.0+0.5)/32.0;
+            outColor = vec4(pow(max(color,vec3(0.0)),vec3(1.0/2.2)),1.0);
         }
     )";
 
@@ -386,6 +433,9 @@ bool initializeRenderer(const ModelAsset& model,
     renderer.tintLocation = glGetUniformLocation(renderer.program, "uTint");
     renderer.samplerLocation = glGetUniformLocation(renderer.program, "uTexture");
     renderer.floorModeLocation = glGetUniformLocation(renderer.program, "uFloorMode");
+    renderer.cameraPositionLocation = glGetUniformLocation(renderer.program, "uCameraPosition");
+    renderer.metallicLocation = glGetUniformLocation(renderer.program, "uMetallic");
+    renderer.roughnessLocation = glGetUniformLocation(renderer.program, "uRoughness");
 
     glGenBuffers(1, &renderer.vertexBuffer);
     glBindBuffer(GL_ARRAY_BUFFER, renderer.vertexBuffer);
@@ -503,9 +553,10 @@ bool initializeRenderer(const ModelAsset& model,
         out vec4 outColor;
         void main() {
             float radius = length(gl_PointCoord - vec2(0.5));
-            float softDisc = 1.0 - smoothstep(0.20, 0.50, radius);
-            float alpha = softDisc * clamp(vLife * 1.7, 0.0, 1.0) * 0.28;
-            outColor = vec4(0.42, 0.46, 0.50, alpha);
+            float softDisc = 1.0 - smoothstep(0.08, 0.50, radius);
+            float cloud = exp(-radius * radius * 15.0);
+            float alpha = softDisc * cloud * clamp(vLife * 1.7, 0.0, 1.0) * 0.32;
+            outColor = vec4(0.50, 0.53, 0.57, alpha);
         }
     )";
     const GLuint particleVs = compileShader(GL_VERTEX_SHADER, particleVertex);
@@ -552,6 +603,55 @@ bool initializeRenderer(const ModelAsset& model,
     if (markFs != 0) glDeleteShader(markFs);
     renderer.markVpLocation = glGetUniformLocation(renderer.markProgram, "uViewProjection");
     renderer.markColorLocation = glGetUniformLocation(renderer.markProgram, "uColor");
+    static const char* fxaaVsSource = R"(
+        #version 300 es
+        layout(location=0) in vec2 aPosition;
+        layout(location=1) in vec2 aTexCoord;
+        out vec2 vTexCoord;
+        void main(){gl_Position=vec4(aPosition,0.0,1.0);vTexCoord=aTexCoord;}
+    )";
+    static const char* fxaaFsSource = R"(
+        #version 300 es
+        precision highp float;
+        in vec2 vTexCoord; uniform sampler2D uScene; uniform vec2 uTexelSize;
+        out vec4 outColor;
+        float luma(vec3 c){return dot(c,vec3(0.299,0.587,0.114));}
+        void main(){
+            vec3 m=texture(uScene,vTexCoord).rgb;
+            float lm=luma(m);
+            float ln=luma(texture(uScene,vTexCoord+vec2(0.0,-uTexelSize.y)).rgb);
+            float ls=luma(texture(uScene,vTexCoord+vec2(0.0,uTexelSize.y)).rgb);
+            float lw=luma(texture(uScene,vTexCoord+vec2(-uTexelSize.x,0.0)).rgb);
+            float le=luma(texture(uScene,vTexCoord+vec2(uTexelSize.x,0.0)).rgb);
+            float lo=min(lm,min(min(ln,ls),min(lw,le)));
+            float hi=max(lm,max(max(ln,ls),max(lw,le)));
+            if(hi-lo<max(0.035,hi*0.10)){outColor=vec4(m,1.0);return;}
+            vec2 d=vec2(-((ln+ls)-2.0*lm),(lw+le)-2.0*lm);
+            float reduce=max((ln+ls+lw+le)*0.03125,0.0078125);
+            d=clamp(d/(min(abs(d.x),abs(d.y))+reduce),vec2(-8.0),vec2(8.0))*uTexelSize;
+            vec3 a=0.5*(texture(uScene,vTexCoord+d*(-0.166667)).rgb+texture(uScene,vTexCoord+d*0.166667).rgb);
+            vec3 b=a*0.5+0.25*(texture(uScene,vTexCoord+d*(-0.5)).rgb+texture(uScene,vTexCoord+d*0.5).rgb);
+            float lb=luma(b);
+            outColor=vec4((lb<lo||lb>hi)?a:b,1.0);
+        }
+    )";
+    const GLuint fxaaVs = compileShader(GL_VERTEX_SHADER, fxaaVsSource);
+    const GLuint fxaaFs = compileShader(GL_FRAGMENT_SHADER, fxaaFsSource);
+    if(fxaaVs && fxaaFs){
+        renderer.fxaaProgram=glCreateProgram();
+        glAttachShader(renderer.fxaaProgram,fxaaVs);glAttachShader(renderer.fxaaProgram,fxaaFs);
+        glLinkProgram(renderer.fxaaProgram);
+        GLint linked=GL_FALSE;glGetProgramiv(renderer.fxaaProgram,GL_LINK_STATUS,&linked);
+        if(linked!=GL_TRUE){glDeleteProgram(renderer.fxaaProgram);renderer.fxaaProgram=0;}
+    }
+    if(fxaaVs)glDeleteShader(fxaaVs);if(fxaaFs)glDeleteShader(fxaaFs);
+    if(renderer.fxaaProgram){
+        renderer.fxaaTextureLocation=glGetUniformLocation(renderer.fxaaProgram,"uScene");
+        renderer.fxaaTexelSizeLocation=glGetUniformLocation(renderer.fxaaProgram,"uTexelSize");
+        const float quad[]={-1,-1,0,0,1,-1,1,0,1,1,1,1,-1,-1,0,0,1,1,1,1,-1,1,0,1};
+        glGenBuffers(1,&renderer.fxaaVertexBuffer);glBindBuffer(GL_ARRAY_BUFFER,renderer.fxaaVertexBuffer);
+        glBufferData(GL_ARRAY_BUFFER,sizeof(quad),quad,GL_STATIC_DRAW);
+    }
 
     // Procedural geometry: a faint square guide grid generated at runtime.
     std::vector<MarkVertex> guides;
@@ -569,11 +669,11 @@ bool initializeRenderer(const ModelAsset& model,
         const MarkVertex d{{x1 + nx, -0.145f, z1 + nz}, alpha};
         guides.insert(guides.end(), {a, b, c, a, c, d});
     };
-    for (int coordinate = -100; coordinate <= 100; coordinate += 10) {
-        appendGuideQuad(static_cast<float>(coordinate), -100.0f,
-                        static_cast<float>(coordinate), 100.0f, 0.018f, 0.22f);
-        appendGuideQuad(-100.0f, static_cast<float>(coordinate),
-                        100.0f, static_cast<float>(coordinate), 0.018f, 0.22f);
+    for (int coordinate = -80; coordinate <= 80; coordinate += 10) {
+        appendGuideQuad(static_cast<float>(coordinate), -85.0f,
+                        static_cast<float>(coordinate), 85.0f, 0.018f, 0.22f);
+        appendGuideQuad(-85.0f, static_cast<float>(coordinate),
+                        85.0f, static_cast<float>(coordinate), 0.018f, 0.22f);
     }
     renderer.proceduralVertexCount = guides.size();
     glGenBuffers(1, &renderer.proceduralBuffer);
@@ -614,25 +714,90 @@ void bindVertexLayout() {
 
 void drawModelGeometry(const ModelAsset& model, GLuint vertexBuffer,
                        GLuint indexBuffer, const float transform[16],
-                       RendererState& renderer) {
-    if (vertexBuffer == 0 || indexBuffer == 0) return;
-    glBindBuffer(GL_ARRAY_BUFFER, vertexBuffer);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBuffer);
+                       const VehicleState& vehicle, RendererState& renderer) {
+    if(!vertexBuffer||!indexBuffer)return;
+    glBindBuffer(GL_ARRAY_BUFFER,vertexBuffer);glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexBuffer);
     bindVertexLayout();
-
-    for (const ModelPart& part : model.parts) {
-        float modelTransform[16];
-        mat4Multiply(transform, part.nodeTransform, modelTransform);
-        glUniformMatrix4fv(renderer.modelLocation, 1, GL_FALSE,
-                           modelTransform);
-        const std::uintptr_t byteOffset =
-            static_cast<std::uintptr_t>(part.firstIndex) * sizeof(std::uint32_t);
-        glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(part.indexCount),
-                       GL_UNSIGNED_INT,
-                       reinterpret_cast<const void*>(byteOffset));
+    for(const ModelPart& part:model.parts){
+        float partTransform[16];
+        if(part.isWheel){
+            const std::size_t wi=part.isFrontWheel?(part.isLeftWheel?0u:1u):(part.isLeftWheel?2u:3u);
+            float roll[16],steer[16],local[16];
+            mat4RotationX(vehicle.wheelSpin[wi],roll);
+            mat4RotationY(part.isFrontWheel?vehicle.steerAngle:0.0f,steer);
+            mat4Multiply(steer,roll,local);mat4Multiply(part.nodeTransform,local,partTransform);
+        }else std::copy(part.nodeTransform,part.nodeTransform+16,partTransform);
+        float modelTransform[16];mat4Multiply(transform,partTransform,modelTransform);
+        glUniformMatrix4fv(renderer.modelLocation,1,GL_FALSE,modelTransform);
+        const std::uintptr_t offset=static_cast<std::uintptr_t>(part.firstIndex)*sizeof(std::uint32_t);
+        glDrawElements(GL_TRIANGLES,static_cast<GLsizei>(part.indexCount),GL_UNSIGNED_INT,
+                       reinterpret_cast<const void*>(offset));
     }
 }
 
+bool ensureFrameTargets(RendererState& r,int width,int height,bool requestMsaa){
+    if(r.frameWidth==width&&r.frameHeight==height&&r.sceneFramebuffer&&r.frameMsaaRequested==requestMsaa)return true;
+    if(r.sceneFramebuffer)glDeleteFramebuffers(1,&r.sceneFramebuffer);
+    if(r.sceneColorTexture)glDeleteTextures(1,&r.sceneColorTexture);
+    if(r.sceneDepthBuffer)glDeleteRenderbuffers(1,&r.sceneDepthBuffer);
+    if(r.msaaFramebuffer)glDeleteFramebuffers(1,&r.msaaFramebuffer);
+    if(r.msaaColorBuffer)glDeleteRenderbuffers(1,&r.msaaColorBuffer);
+    if(r.msaaDepthBuffer)glDeleteRenderbuffers(1,&r.msaaDepthBuffer);
+    r.sceneFramebuffer=r.sceneColorTexture=r.sceneDepthBuffer=0;
+    r.msaaFramebuffer=r.msaaColorBuffer=r.msaaDepthBuffer=0;r.msaaActive=false;
+    r.frameWidth=width;r.frameHeight=height;r.frameMsaaRequested=requestMsaa;
+    glGenFramebuffers(1,&r.sceneFramebuffer);glBindFramebuffer(GL_FRAMEBUFFER,r.sceneFramebuffer);
+    glGenTextures(1,&r.sceneColorTexture);glBindTexture(GL_TEXTURE_2D,r.sceneColorTexture);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,r.sceneColorTexture,0);
+    glGenRenderbuffers(1,&r.sceneDepthBuffer);glBindRenderbuffer(GL_RENDERBUFFER,r.sceneDepthBuffer);
+    glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT24,width,height);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,r.sceneDepthBuffer);
+    if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE){glBindFramebuffer(GL_FRAMEBUFFER,0);return false;}
+    if(requestMsaa){
+        GLint maxSamples=1;glGetIntegerv(GL_MAX_SAMPLES,&maxSamples);
+        GLsizei samples=static_cast<GLsizei>(std::max(1,std::min(4,maxSamples)));
+        if(samples>1){
+            glGenFramebuffers(1,&r.msaaFramebuffer);glBindFramebuffer(GL_FRAMEBUFFER,r.msaaFramebuffer);
+            glGenRenderbuffers(1,&r.msaaColorBuffer);glBindRenderbuffer(GL_RENDERBUFFER,r.msaaColorBuffer);
+            glRenderbufferStorageMultisample(GL_RENDERBUFFER,samples,GL_RGBA8,width,height);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,r.msaaColorBuffer);
+            glGenRenderbuffers(1,&r.msaaDepthBuffer);glBindRenderbuffer(GL_RENDERBUFFER,r.msaaDepthBuffer);
+            glRenderbufferStorageMultisample(GL_RENDERBUFFER,samples,GL_DEPTH_COMPONENT24,width,height);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,r.msaaDepthBuffer);
+            r.msaaActive=glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
+            if(!r.msaaActive){glDeleteFramebuffers(1,&r.msaaFramebuffer);glDeleteRenderbuffers(1,&r.msaaColorBuffer);glDeleteRenderbuffers(1,&r.msaaDepthBuffer);r.msaaFramebuffer=r.msaaColorBuffer=r.msaaDepthBuffer=0;}
+        }
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    LOGI("Frame target %dx%d MSAA %s",width,height,r.msaaActive?"4x active":"unsupported/off");
+    return true;
+}
+void presentFrame(RendererState& r,int width,int height,bool fxaa){
+    if(r.msaaActive){
+        glBindFramebuffer(GL_READ_FRAMEBUFFER,r.msaaFramebuffer);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER,r.sceneFramebuffer);
+        glBlitFramebuffer(0,0,width,height,0,0,width,height,GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,width,height);
+    if(fxaa&&r.fxaaProgram&&r.fxaaVertexBuffer){
+        glDisable(GL_DEPTH_TEST);glDisable(GL_BLEND);glDepthMask(GL_FALSE);
+        glUseProgram(r.fxaaProgram);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,r.sceneColorTexture);
+        glUniform1i(r.fxaaTextureLocation,0);glUniform2f(r.fxaaTexelSizeLocation,1.0f/width,1.0f/height);
+        glBindBuffer(GL_ARRAY_BUFFER,r.fxaaVertexBuffer);glEnableVertexAttribArray(0);glEnableVertexAttribArray(1);
+        glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,sizeof(float)*4,nullptr);
+        glVertexAttribPointer(1,2,GL_FLOAT,GL_FALSE,sizeof(float)*4,reinterpret_cast<const void*>(sizeof(float)*2));
+        glDrawArrays(GL_TRIANGLES,0,6);glDepthMask(GL_TRUE);glEnable(GL_DEPTH_TEST);
+    }else{
+        glBindFramebuffer(GL_READ_FRAMEBUFFER,r.sceneFramebuffer);glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
+        glBlitFramebuffer(0,0,width,height,0,0,width,height,GL_COLOR_BUFFER_BIT,GL_NEAREST);
+        glBindFramebuffer(GL_FRAMEBUFFER,0);
+    }
+}
 void drawFrame(EglState& egl, RendererState& renderer,
                const ModelAsset& car, const VehicleState& vehicle,
                EngineState& engine) {
@@ -642,16 +807,15 @@ void drawFrame(EglState& egl, RendererState& renderer,
     eglQuerySurface(egl.display, egl.surface, EGL_HEIGHT, &height);
     if (width <= 0 || height <= 0) return;
 
-    glViewport(0, 0, width, height);
-    glClearColor(0.985f, 0.99f, 1.0f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    if (!renderer.ready) return;
-
-    // Fixed-angle elevated follow camera: a compact 2.5D city-racer view.
+    if(!renderer.ready){glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,width,height);glClearColor(0.985f,0.99f,1.0f,1.0f);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);return;}
+    const bool targetsReady=ensureFrameTargets(renderer,width,height,gMsaaEnabled.load(std::memory_order_relaxed));
+    glBindFramebuffer(GL_FRAMEBUFFER,targetsReady?(renderer.msaaActive?renderer.msaaFramebuffer:renderer.sceneFramebuffer):0);
+    glViewport(0,0,width,height);glClearColor(0.985f,0.99f,1.0f,1.0f);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    // Follow camera is farther back; drag pan is restricted to world X/Z.
     const float forwardX = std::sin(vehicle.yaw);
     const float forwardZ = std::cos(vehicle.yaw);
-    const float desiredCameraX = vehicle.x - forwardX * 3.1f;
-    const float desiredCameraZ = vehicle.z - forwardZ * 3.1f - 2.0f;
+    const float desiredCameraX=vehicle.x-forwardX*7.2f+gCameraOffsetX.load(std::memory_order_relaxed);
+    const float desiredCameraZ=vehicle.z-forwardZ*7.2f-3.8f+gCameraOffsetZ.load(std::memory_order_relaxed);
     if (!engine.cameraInitialized) {
         engine.cameraX = desiredCameraX;
         engine.cameraZ = desiredCameraZ;
@@ -659,7 +823,7 @@ void drawFrame(EglState& egl, RendererState& renderer,
     }
     const float cameraFollow = 1.0f - std::exp(-5.5f / 60.0f);
     engine.cameraX += (desiredCameraX - engine.cameraX) * cameraFollow;
-    engine.cameraY += (14.5f - engine.cameraY) * cameraFollow;
+    engine.cameraY = 17.0f; // Locked elevation; camera drag cannot change world Y.
     engine.cameraZ += (desiredCameraZ - engine.cameraZ) * cameraFollow;
     const Vec3 eye{engine.cameraX, engine.cameraY, engine.cameraZ};
     const Vec3 target{
@@ -676,9 +840,10 @@ void drawFrame(EglState& egl, RendererState& renderer,
     mat4Multiply(projection, view, viewProjection);
 
     glUseProgram(renderer.program);
-    glUniformMatrix4fv(renderer.viewProjectionLocation, 1, GL_FALSE,
-                       viewProjection);
-    glUniform1i(renderer.samplerLocation, 0);
+    glUniformMatrix4fv(renderer.viewProjectionLocation,1,GL_FALSE,viewProjection);
+    glUniform3f(renderer.cameraPositionLocation,eye.x,eye.y,eye.z);
+    glUniform1f(renderer.metallicLocation,0.22f);glUniform1f(renderer.roughnessLocation,0.48f);
+    glUniform1i(renderer.samplerLocation,0);
     glActiveTexture(GL_TEXTURE0);
 
     // Clean white floor: subtle procedural grid keeps spatial depth readable.
@@ -713,28 +878,22 @@ void drawFrame(EglState& egl, RendererState& renderer,
 
     std::vector<MarkVertex>& marks = engine.markVertices;
     marks.clear();
-    if (marks.capacity() < kSkidMarkCount * 12 + 102) {
-        marks.reserve(kSkidMarkCount * 12 + 102);
-    }
-    auto appendMarkQuad = [&marks](float x, float z, float yaw,
-                                   float lateral, float alpha) {
-        const float fx = std::sin(yaw);
-        const float fz = std::cos(yaw);
-        const float sx = std::cos(yaw);
-        const float sz = -std::sin(yaw);
-        const float cx = x - fx * 0.92f + sx * lateral;
-        const float cz = z - fz * 0.92f + sz * lateral;
-        const float halfLength = 0.19f;
-        const float halfWidth = 0.055f;
-        const MarkVertex a{{cx - fx*halfLength - sx*halfWidth, -0.13f,
-                            cz - fz*halfLength - sz*halfWidth}, alpha};
-        const MarkVertex b{{cx - fx*halfLength + sx*halfWidth, -0.13f,
-                            cz - fz*halfLength + sz*halfWidth}, alpha};
-        const MarkVertex c{{cx + fx*halfLength + sx*halfWidth, -0.13f,
-                            cz + fz*halfLength + sz*halfWidth}, alpha};
-        const MarkVertex d{{cx + fx*halfLength - sx*halfWidth, -0.13f,
-                            cz + fz*halfLength - sz*halfWidth}, alpha};
-        marks.insert(marks.end(), {a, b, c, a, c, d});
+    if(marks.capacity()<kSkidMarkCount*36+102)marks.reserve(kSkidMarkCount*36+102);
+    auto appendMarkQuad=[&marks,&vehicle](float x,float z,float yaw,float lateral,float alpha){
+        const float fx=std::sin(yaw),fz=std::cos(yaw),sx=std::cos(yaw),sz=-std::sin(yaw);
+        const float cx=x-fx*0.92f+sx*lateral,cz=z-fz*0.92f+sz*lateral;
+        const float halfLength=0.28f+std::min(0.55f,vehicle.speed*0.018f);
+        const float halfWidth=0.075f,soft=0.030f;
+        auto strip=[&](float s0,float s1,float a0,float a1){
+            const MarkVertex a{{cx-fx*halfLength+sx*s0,-0.13f,cz-fz*halfLength+sz*s0},a0};
+            const MarkVertex b{{cx-fx*halfLength+sx*s1,-0.13f,cz-fz*halfLength+sz*s1},a1};
+            const MarkVertex c{{cx+fx*halfLength+sx*s1,-0.13f,cz+fz*halfLength+sz*s1},a1};
+            const MarkVertex d{{cx+fx*halfLength+sx*s0,-0.13f,cz+fz*halfLength+sz*s0},a0};
+            marks.insert(marks.end(),{a,b,c,a,c,d});
+        };
+        strip(-halfWidth,-halfWidth+soft,0.0f,alpha);
+        strip(-halfWidth+soft,halfWidth-soft,alpha,alpha);
+        strip(halfWidth-soft,halfWidth,alpha,0.0f);
     };
     for (const SkidMark& mark : engine.skidMarks) {
         if (mark.age >= 14.0f) continue;
@@ -772,20 +931,20 @@ void drawFrame(EglState& egl, RendererState& renderer,
 
 
     glUseProgram(renderer.program);
-    glUniformMatrix4fv(renderer.viewProjectionLocation, 1, GL_FALSE, viewProjection);
-    glUniform1i(renderer.samplerLocation, 0);
-    glActiveTexture(GL_TEXTURE0);
-    if (renderer.texture != 0) glBindTexture(GL_TEXTURE_2D, renderer.texture);
+    glUniformMatrix4fv(renderer.viewProjectionLocation,1,GL_FALSE,viewProjection);
+    glUniform3f(renderer.cameraPositionLocation,eye.x,eye.y,eye.z);
+    glUniform1f(renderer.metallicLocation,0.22f);glUniform1f(renderer.roughnessLocation,0.48f);
+    glUniform1i(renderer.samplerLocation,0);glActiveTexture(GL_TEXTURE0);
+    if(renderer.texture!=0)glBindTexture(GL_TEXTURE_2D,renderer.texture);
     glUniform1i(renderer.hasTextureLocation, renderer.texture != 0 ? 1 : 0);
     glUniform1i(renderer.floorModeLocation, 0);
     glUniform3f(renderer.tintLocation, 1.0f, 1.0f, 1.0f);
 
-    float translation[16], rotation[16], carTransform[16];
-    mat4Translation(vehicle.x, 0.0f, vehicle.z, translation);
-    mat4RotationY(vehicle.yaw + vehicle.driftAngle, rotation);
-    mat4Multiply(translation, rotation, carTransform);
-    drawModelGeometry(car, renderer.vertexBuffer, renderer.indexBuffer,
-                      carTransform, renderer);
+    glDisable(GL_BLEND);glDepthMask(GL_TRUE);glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);
+    float translation[16],rotation[16],carTransform[16];
+    mat4Translation(vehicle.x,0.0f,vehicle.z,translation);
+    mat4RotationY(vehicle.yaw+vehicle.driftAngle,rotation);mat4Multiply(translation,rotation,carTransform);
+    drawModelGeometry(car,renderer.vertexBuffer,renderer.indexBuffer,carTransform,vehicle,renderer);
 
     // ES 3.1/3.2 compute path updates smoke on-GPU; ES 3.0 uploads CPU fallback.
     if (renderer.particleBuffer != 0 && renderer.particleDrawProgram != 0) {
@@ -828,6 +987,8 @@ void drawFrame(EglState& egl, RendererState& renderer,
     }
 
     // One vehicle only: the remaining models are selectable from the menu.
+    if(targetsReady)presentFrame(renderer,width,height,gFxaaEnabled.load(std::memory_order_relaxed));
+    else glBindFramebuffer(GL_FRAMEBUFFER,0);
 }
 
 void updateVehicle(EngineState& engine, float deltaSeconds) {
@@ -844,28 +1005,32 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
         gHandbrake.load(std::memory_order_relaxed)));
 
     VehicleState& car = engine.vehicle;
-    const float rollingDrag = 0.65f + car.speed * 0.075f;
-    const float acceleration = throttle * 10.5f - brake * 18.0f - rollingDrag;
-    car.speed = std::max(0.0f, std::min(30.0f,
-        car.speed + acceleration * dt));
-
-    const float steeringAngle = steering * 0.52f;
-    const float handbrakeYawBoost = handbrake > 0.5f ? 1.45f : 1.0f;
-    // Model forward-axis correction: positive left input now produces a left turn.
-    const float yawRate =
-        -(car.speed / 2.75f) * std::tan(steeringAngle) * handbrakeYawBoost;
-    car.yaw += yawRate * dt;
-
-    const float speedFactor = std::min(1.0f, car.speed / 8.0f);
-    const float targetDrift = steering * speedFactor *
-        (handbrake > 0.5f ? 0.55f : 0.065f);
-    const float driftResponse = handbrake > 0.5f ? 4.5f : 7.0f;
-    car.driftAngle += (targetDrift - car.driftAngle) *
-        std::min(1.0f, dt * driftResponse);
-
-    const float travelHeading = car.yaw + car.driftAngle;
-    car.x += std::sin(travelHeading) * car.speed * dt;
-    car.z += std::cos(travelHeading) * car.speed * dt;
+    const CarHandling& h=kCarHandling[static_cast<std::size_t>(std::max(0,std::min(24,engine.selectedCarIndex)))];
+    const float drag=0.38f+car.speed*(0.045f+h.mass*0.012f);
+    car.speed=std::max(0.0f,std::min(h.maxSpeed,car.speed+(throttle*h.acceleration-brake*h.braking-drag)*dt));
+    const float steeringAngle=steering*h.steering, handbrakeBoost=handbrake>0.5f?1.45f:1.0f;
+    const float yawRate=-(car.speed/(2.75f*h.mass))*std::tan(steeringAngle)*handbrakeBoost;
+    car.yaw+=yawRate*dt;
+    const float speedFactor=std::min(1.0f,car.speed/8.0f);
+    car.steerAngle=steering*h.steering*(0.32f+0.50f*speedFactor);
+    const float gripScale=1.18f-h.grip*0.22f;
+    const float targetDrift=steering*speedFactor*(handbrake>0.5f?0.55f:0.065f)*gripScale;
+    const float driftResponse=(handbrake>0.5f?4.5f:7.0f)*std::max(0.55f,h.grip);
+    car.driftAngle+=(targetDrift-car.driftAngle)*std::min(1.0f,dt*driftResponse);
+    for(std::size_t w=0;w<4;++w){
+        const float side=(w==0u||w==2u)?1.0f:-1.0f;
+        const float wheelSpeed=std::max(0.0f,car.speed+yawRate*side*0.48f);
+        car.wheelSpin[w]+=wheelSpeed*dt/0.34f;
+    }
+    const float heading=car.yaw+car.driftAngle;
+    float nx=car.x+std::sin(heading)*car.speed*dt;
+    float nz=car.z+std::cos(heading)*car.speed*dt;
+    constexpr float arenaLimit=84.0f;
+    bool collided=false;
+    if(nx>arenaLimit-1.0f||nx< -arenaLimit+1.0f){nx=std::max(-arenaLimit+1.0f,std::min(arenaLimit-1.0f,nx));collided=true;}
+    if(nz>arenaLimit-1.45f||nz< -arenaLimit+1.45f){nz=std::max(-arenaLimit+1.45f,std::min(arenaLimit-1.45f,nz));collided=true;}
+    car.x=nx;car.z=nz;
+    if(collided){car.speed*=0.12f;car.driftAngle*=0.20f;car.skidAmount=std::max(car.skidAmount,0.30f);}
 
     const float turnSlip = std::abs(steering) * car.speed / 24.0f;
     const float handbrakeSlip = handbrake * std::abs(steering) * car.speed / 22.0f;
@@ -875,7 +1040,7 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
     // Rear-wheel decals are light procedural quads, while smoke is GPU-updated.
     engine.skidEmitTimer += dt;
     if (handbrake > 0.25f && car.speed > 4.0f && car.skidAmount > 0.12f &&
-        engine.skidEmitTimer >= 0.055f) {
+        engine.skidEmitTimer >= 0.020f) {
         engine.skidEmitTimer = 0.0f;
         SkidMark& mark = engine.skidMarks[engine.nextSkidMark];
         mark.x = car.x;
@@ -1065,7 +1230,7 @@ void handleAppCommand(android_app* app, std::int32_t command) {
             break;
         case APP_CMD_RESUME:
             engine->paused = false;
-            engine->audio.setPaused(false);
+            engine->audio.setPaused(gUserPaused.load(std::memory_order_relaxed));
             LOGI("Game resumed; EGL will be recreated if needed");
             break;
         default:
@@ -1130,8 +1295,8 @@ extern "C" void android_main(android_app* app) {
 
     engine.audio.setMusicStreams(&engine.menuMusic, &engine.driftMusic);
     engine.audio.setRaceCueStreams(raceCuePointers);
-    engine.audio.setMusicVolume(0.72f);
-    engine.audio.setSfxVolume(0.88f);
+    engine.audio.setMusicVolume(gMusicVolume.load(std::memory_order_relaxed));
+    engine.audio.setSfxVolume(gGameVolume.load(std::memory_order_relaxed));
     engine.audio.setMusicScene(AudioMusicScene::Menu);
 
     bool sfxBankAvailable = false;
@@ -1148,7 +1313,7 @@ extern "C" void android_main(android_app* app) {
 
     engine.audio.setEngineSpeed(0.0f);
     engine.audio.setSkidAmount(0.0f);
-    engine.audio.setPaused(true);
+    engine.audio.setPaused(gUserPaused.load(std::memory_order_relaxed));
     writeStartupStage("native: audio output starting");
     const bool audioOutputStarted = engine.audio.start();
     writeStartupStage("native: audio initialization completed");
@@ -1231,7 +1396,11 @@ extern "C" void android_main(android_app* app) {
             std::chrono::duration<float>(now - previousFrame).count();
         previousFrame = now;
         engine.frameDeltaSeconds = deltaSeconds;
-        updateVehicle(engine, deltaSeconds);
+        engine.audio.setMusicVolume(gMusicVolume.load(std::memory_order_relaxed));
+        engine.audio.setSfxVolume(gGameVolume.load(std::memory_order_relaxed));
+        const bool userPaused = gUserPaused.load(std::memory_order_relaxed);
+        engine.audio.setPaused(userPaused);
+        if(!userPaused)updateVehicle(engine,deltaSeconds);
         drawFrame(engine.egl, engine.renderer, engine.playerCar,
                   engine.vehicle, engine);
 
@@ -1281,6 +1450,26 @@ Java_com_drezz_neondrift_MainActivity_nativeSelectCar(
         std::memory_order_relaxed);
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_com_drezz_neondrift_MainActivity_nativeSetPaused(JNIEnv*,jclass,jboolean paused){
+    gUserPaused.store(paused==JNI_TRUE,std::memory_order_relaxed);
+    if(paused==JNI_TRUE){gThrottle.store(0.0f);gBrake.store(0.0f);gSteering.store(0.0f);gHandbrake.store(0.0f);}
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_drezz_neondrift_MainActivity_nativeSetAudioVolumes(JNIEnv*,jclass,jfloat music,jfloat game){
+    gMusicVolume.store(std::max(0.0f,std::min(1.0f,music)),std::memory_order_relaxed);
+    gGameVolume.store(std::max(0.0f,std::min(1.0f,game)),std::memory_order_relaxed);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_drezz_neondrift_MainActivity_nativeSetGraphicsOptions(JNIEnv*,jclass,jboolean fxaa,jboolean msaa){
+    gFxaaEnabled.store(fxaa==JNI_TRUE,std::memory_order_relaxed);
+    gMsaaEnabled.store(msaa==JNI_TRUE,std::memory_order_relaxed);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_drezz_neondrift_MainActivity_nativeSetCameraOffset(JNIEnv*,jclass,jfloat x,jfloat z){
+    gCameraOffsetX.store(std::max(-10.0f,std::min(10.0f,x)),std::memory_order_relaxed);
+    gCameraOffsetZ.store(std::max(-10.0f,std::min(10.0f,z)),std::memory_order_relaxed);
+}
 extern "C" JNIEXPORT void JNICALL
 Java_com_drezz_neondrift_MainActivity_nativeSetCrashStagePath(
     JNIEnv* env, jclass, jstring path) {

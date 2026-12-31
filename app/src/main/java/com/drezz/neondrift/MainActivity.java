@@ -7,6 +7,7 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.content.res.ColorStateList;
 import android.os.Bundle;
 import android.text.method.LinkMovementMethod;
 import android.text.util.Linkify;
@@ -18,6 +19,8 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.SeekBar;
+import android.widget.CheckBox;
 
 import com.google.androidgamesdk.GameActivity;
 
@@ -43,7 +46,17 @@ public final class MainActivity extends GameActivity {
     private boolean drivingStarted;
     private int selectedCarIndex = 5;
     private FrameLayout menuOverlay;
+    private FrameLayout modalOverlay;
     private TextView menuSelectedVehicle;
+    private boolean uiPaused;
+    private boolean fxaaEnabled = true;
+    private boolean msaaEnabled;
+    private int musicSoundPercent = 72;
+    private int gameSoundPercent = 88;
+    private float cameraOffsetX;
+    private float cameraOffsetZ;
+    private float cameraLastX;
+    private float cameraLastY;
     private boolean leftPressed;
     private boolean rightPressed;
     private boolean throttlePressed;
@@ -54,6 +67,10 @@ public final class MainActivity extends GameActivity {
             float throttle, float brake, float steering, float handbrake);
     private static native void nativeSetCrashStagePath(String path);
     private static native void nativeSelectCar(int index);
+    private static native void nativeSetPaused(boolean paused);
+    private static native void nativeSetAudioVolumes(float music, float game);
+    private static native void nativeSetGraphicsOptions(boolean fxaa, boolean msaa);
+    private static native void nativeSetCameraOffset(float x, float z);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -70,6 +87,12 @@ public final class MainActivity extends GameActivity {
             selectedCarIndex = Math.max(0, Math.min(
                     VEHICLE_IDS.length - 1, selectedCarIndex));
             nativeSelectCar(selectedCarIndex);
+            musicSoundPercent = getPreferences(MODE_PRIVATE).getInt("music_volume", 72);
+            gameSoundPercent = getPreferences(MODE_PRIVATE).getInt("game_volume", 88);
+            fxaaEnabled = getPreferences(MODE_PRIVATE).getBoolean("fxaa_enabled", true);
+            msaaEnabled = getPreferences(MODE_PRIVATE).getBoolean("msaa_enabled", false);
+            nativeSetAudioVolumes(musicSoundPercent / 100.0f, gameSoundPercent / 100.0f);
+            nativeSetGraphicsOptions(fxaaEnabled, msaaEnabled);
         } catch (LinkageError error) {
             CrashDiagnostics.writeStage(this, "java: native library load or JNI setup failed");
             throw error;
@@ -83,6 +106,7 @@ public final class MainActivity extends GameActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (nativeLibraryLoaded && !uiPaused) nativeSetPaused(false);
         CrashDiagnostics.writeStage(this, "java: Activity resumed");
     }
 
@@ -91,6 +115,7 @@ public final class MainActivity extends GameActivity {
         leftPressed = rightPressed = throttlePressed = false;
         brakePressed = handbrakePressed = false;
         sendControlState();
+        if (nativeLibraryLoaded) nativeSetPaused(true);
         super.onPause();
         CrashDiagnostics.writeStage(this, "java: Activity paused");
     }
@@ -195,6 +220,194 @@ public final class MainActivity extends GameActivity {
         });
     }
 
+    private void addCameraDragArea() {
+        View dragArea = new View(this);
+        dragArea.setBackgroundColor(Color.TRANSPARENT);
+        dragArea.setClickable(true);
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        decorGroup().addView(dragArea, params);
+        dragArea.setOnTouchListener((view, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    cameraLastX = event.getRawX();
+                    cameraLastY = event.getRawY();
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    float currentX = event.getRawX();
+                    float currentY = event.getRawY();
+                    float dx = currentX - cameraLastX;
+                    float dy = currentY - cameraLastY;
+                    cameraLastX = currentX;
+                    cameraLastY = currentY;
+                    // Panning only changes world X/Z. Camera elevation (Y) is native-locked.
+                    cameraOffsetX = Math.max(-10.0f, Math.min(10.0f, cameraOffsetX - dx * 0.025f));
+                    cameraOffsetZ = Math.max(-10.0f, Math.min(10.0f, cameraOffsetZ + dy * 0.025f));
+                    nativeSetCameraOffset(cameraOffsetX, cameraOffsetZ);
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    return true;
+                default:
+                    return true;
+            }
+        });
+    }
+
+    private GradientDrawable makePanelBackground() {
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(Color.rgb(17, 28, 42));
+        background.setCornerRadius(dp(8));
+        background.setStroke(dp(1), Color.rgb(49, 91, 117));
+        return background;
+    }
+
+    private FrameLayout createModalOverlay(String headingText) {
+        ViewGroup root = decorGroup();
+        if (!(root instanceof FrameLayout)) return null;
+        if (modalOverlay != null && modalOverlay.getParent() instanceof ViewGroup) {
+            ((ViewGroup) modalOverlay.getParent()).removeView(modalOverlay);
+        }
+        FrameLayout overlay = new FrameLayout(this);
+        overlay.setBackgroundColor(Color.argb(218, 5, 10, 18));
+        overlay.setClickable(true);
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(22), dp(18), dp(22), dp(18));
+        panel.setBackground(makePanelBackground());
+
+        TextView heading = new TextView(this);
+        heading.setText(headingText);
+        heading.setTextColor(Color.rgb(236, 247, 255));
+        heading.setTextSize(20.0f);
+        heading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        heading.setGravity(Gravity.CENTER);
+        panel.addView(heading, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(
+                dp(360), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        panelParams.setMargins(dp(16), dp(12), dp(16), dp(12));
+        overlay.addView(panel, panelParams);
+        root.addView(overlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        overlay.setTag(panel);
+        modalOverlay = overlay;
+        return overlay;
+    }
+
+    private LinearLayout modalPanel() {
+        return modalOverlay != null && modalOverlay.getTag() instanceof LinearLayout
+                ? (LinearLayout) modalOverlay.getTag() : null;
+    }
+
+    private void addPanelButton(LinearLayout panel, String label, boolean primary,
+                                Runnable action) {
+        TextView button = makeMenuButton(label, primary);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        params.topMargin = dp(9);
+        panel.addView(button, params);
+        button.setOnClickListener(view -> action.run());
+    }
+
+    private void showPauseMenu() {
+        if (!drivingStarted) return;
+        uiPaused = true;
+        leftPressed = rightPressed = throttlePressed = false;
+        brakePressed = handbrakePressed = false;
+        sendControlState();
+        nativeSetPaused(true);
+        createModalOverlay("PAUSED");
+        LinearLayout panel = modalPanel();
+        if (panel == null) return;
+        addPanelButton(panel, "RESUME", true, () -> closeModal(true));
+        addPanelButton(panel, "SETTINGS", false, this::showSettingsPanel);
+        addPanelButton(panel, "CLOSE", false, () -> closeModal(true));
+    }
+
+    private void closeModal(boolean resumeGame) {
+        if (modalOverlay != null && modalOverlay.getParent() instanceof ViewGroup) {
+            ((ViewGroup) modalOverlay.getParent()).removeView(modalOverlay);
+        }
+        modalOverlay = null;
+        if (drivingStarted) {
+            uiPaused = !resumeGame;
+            nativeSetPaused(!resumeGame);
+        }
+    }
+
+    private void showSettingsPanel() {
+        createModalOverlay("SETTINGS");
+        LinearLayout panel = modalPanel();
+        if (panel == null) return;
+        addVolumeSetting(panel, "MUSIC SOUND", musicSoundPercent, true);
+        addVolumeSetting(panel, "GAME SOUND", gameSoundPercent, false);
+
+        CheckBox fxaa = new CheckBox(this);
+        fxaa.setText("FXAA  •  EDGE SMOOTHING");
+        fxaa.setTextColor(Color.rgb(220, 235, 246));
+        fxaa.setButtonTintList(ColorStateList.valueOf(Color.rgb(55, 185, 211)));
+        fxaa.setChecked(fxaaEnabled);
+        LinearLayout.LayoutParams fxaaParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        fxaaParams.topMargin = dp(7);
+        panel.addView(fxaa, fxaaParams);
+        fxaa.setOnCheckedChangeListener((button, checked) -> {
+            fxaaEnabled = checked;
+            getPreferences(MODE_PRIVATE).edit().putBoolean("fxaa_enabled", checked).apply();
+            nativeSetGraphicsOptions(fxaaEnabled, msaaEnabled);
+        });
+
+        CheckBox msaa = new CheckBox(this);
+        msaa.setText("MSAA  •  4X WHEN SUPPORTED");
+        msaa.setTextColor(Color.rgb(220, 235, 246));
+        msaa.setButtonTintList(ColorStateList.valueOf(Color.rgb(55, 185, 211)));
+        msaa.setChecked(msaaEnabled);
+        panel.addView(msaa, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
+        msaa.setOnCheckedChangeListener((button, checked) -> {
+            msaaEnabled = checked;
+            getPreferences(MODE_PRIVATE).edit().putBoolean("msaa_enabled", checked).apply();
+            nativeSetGraphicsOptions(fxaaEnabled, msaaEnabled);
+        });
+        addPanelButton(panel, "BACK", true, this::showPauseMenu);
+    }
+
+    private void addVolumeSetting(LinearLayout panel, String title, int initial,
+                                  boolean music) {
+        TextView label = new TextView(this);
+        label.setText(title + "  " + initial + "%");
+        label.setTextColor(Color.rgb(217, 234, 246));
+        label.setTextSize(12.0f);
+        label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        labelParams.topMargin = dp(13);
+        panel.addView(label, labelParams);
+
+        SeekBar slider = new SeekBar(this);
+        slider.setMax(100);
+        slider.setProgress(initial);
+        slider.setProgressTintList(ColorStateList.valueOf(Color.rgb(30, 168, 198)));
+        slider.setThumbTintList(ColorStateList.valueOf(Color.rgb(130, 224, 237)));
+        panel.addView(slider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                label.setText(title + "  " + progress + "%");
+                if (music) musicSoundPercent = progress;
+                else gameSoundPercent = progress;
+                getPreferences(MODE_PRIVATE).edit()
+                        .putInt(music ? "music_volume" : "game_volume", progress).apply();
+                nativeSetAudioVolumes(musicSoundPercent / 100.0f, gameSoundPercent / 100.0f);
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) { }
+            @Override public void onStopTrackingTouch(SeekBar seekBar) { }
+        });
+    }
+
     private void addTouchControls() {
         ViewGroup root = decorGroup();
         if (!(root instanceof FrameLayout)) return;
@@ -220,7 +433,7 @@ public final class MainActivity extends GameActivity {
     private TextView makeMenuButton(String label, boolean primary) {
         TextView button = new TextView(this);
         button.setText(label);
-        button.setTextColor(primary ? Color.WHITE : Color.rgb(28, 42, 61));
+        button.setTextColor(Color.rgb(232, 244, 252));
         button.setTextSize(14.0f);
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         button.setGravity(Gravity.CENTER);
@@ -228,10 +441,10 @@ public final class MainActivity extends GameActivity {
         button.setClickable(true);
         button.setFocusable(true);
         GradientDrawable background = new GradientDrawable();
-        background.setCornerRadius(dp(12));
-        background.setColor(primary ? Color.rgb(35, 91, 145) : Color.WHITE);
+        background.setCornerRadius(dp(7));
+        background.setColor(primary ? Color.rgb(20, 126, 164) : Color.rgb(29, 43, 59));
         background.setStroke(dp(1), primary
-                ? Color.rgb(35, 91, 145) : Color.rgb(218, 226, 235));
+                ? Color.rgb(31, 164, 194) : Color.rgb(57, 82, 104));
         button.setBackground(background);
         return button;
     }
@@ -242,7 +455,7 @@ public final class MainActivity extends GameActivity {
         FrameLayout decor = (FrameLayout) root;
 
         menuOverlay = new FrameLayout(this);
-        menuOverlay.setBackgroundColor(Color.rgb(244, 247, 251));
+        menuOverlay.setBackgroundColor(Color.rgb(9, 15, 25));
         menuOverlay.setClickable(true);
 
         LinearLayout panel = new LinearLayout(this);
@@ -250,15 +463,15 @@ public final class MainActivity extends GameActivity {
         panel.setGravity(Gravity.CENTER_HORIZONTAL);
         panel.setPadding(dp(22), dp(12), dp(22), dp(12));
         GradientDrawable panelBackground = new GradientDrawable();
-        panelBackground.setColor(Color.WHITE);
-        panelBackground.setCornerRadius(dp(20));
-        panelBackground.setStroke(dp(1), Color.rgb(225, 231, 238));
+        panelBackground.setColor(Color.rgb(18, 29, 44));
+        panelBackground.setCornerRadius(dp(8));
+        panelBackground.setStroke(dp(1), Color.rgb(49, 79, 103));
         panel.setBackground(panelBackground);
         panel.setElevation(dp(10));
 
         TextView title = new TextView(this);
         title.setText("NEONDRIFT");
-        title.setTextColor(Color.rgb(20, 31, 47));
+        title.setTextColor(Color.rgb(235, 245, 255));
         title.setTextSize(26.0f);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setGravity(Gravity.CENTER);
@@ -267,7 +480,7 @@ public final class MainActivity extends GameActivity {
 
         TextView subtitle = new TextView(this);
         subtitle.setText("2.5D CITY DRIFT  •  MOBILE PROTOTYPE");
-        subtitle.setTextColor(Color.rgb(112, 126, 145));
+        subtitle.setTextColor(Color.rgb(112, 171, 202));
         subtitle.setTextSize(10.0f);
         subtitle.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams subtitleLayout = new LinearLayout.LayoutParams(
@@ -277,7 +490,7 @@ public final class MainActivity extends GameActivity {
 
         menuSelectedVehicle = new TextView(this);
         menuSelectedVehicle.setText(VEHICLE_LABELS[selectedCarIndex]);
-        menuSelectedVehicle.setTextColor(Color.rgb(43, 59, 78));
+        menuSelectedVehicle.setTextColor(Color.rgb(220, 236, 247));
         menuSelectedVehicle.setTextSize(15.0f);
         menuSelectedVehicle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         menuSelectedVehicle.setGravity(Gravity.CENTER);
@@ -320,21 +533,55 @@ public final class MainActivity extends GameActivity {
     }
 
     private void showVehiclePicker() {
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Pilih kendaraan")
-                .setSingleChoiceItems(VEHICLE_LABELS, selectedCarIndex, (window, which) -> {
-                    selectedCarIndex = which;
-                    nativeSelectCar(which);
-                    getPreferences(MODE_PRIVATE).edit()
-                            .putInt("selected_vehicle", which).apply();
-                    if (menuSelectedVehicle != null) {
-                        menuSelectedVehicle.setText(VEHICLE_LABELS[which]);
-                    }
-                    window.dismiss();
-                })
-                .setNegativeButton("TUTUP", null)
-                .create();
-        dialog.show();
+        final boolean resumeAfterPicker = drivingStarted && !uiPaused;
+        if (drivingStarted) nativeSetPaused(true);
+        createModalOverlay("SELECT VEHICLE");
+        LinearLayout panel = modalPanel();
+        if (panel == null) return;
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout choices = new LinearLayout(this);
+        choices.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(choices);
+        LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(250));
+        scrollParams.topMargin = dp(10);
+        panel.addView(scroll, scrollParams);
+        for (int i = 0; i < VEHICLE_LABELS.length; ++i) {
+            final int index = i;
+            TextView choice = new TextView(this);
+            choice.setText((i == selectedCarIndex ? "●  " : "○  ") + VEHICLE_LABELS[i]);
+            choice.setTextColor(i == selectedCarIndex
+                    ? Color.rgb(107, 220, 237) : Color.rgb(220, 235, 246));
+            choice.setTextSize(13.0f);
+            choice.setGravity(Gravity.CENTER_VERTICAL);
+            choice.setPadding(dp(10), dp(8), dp(10), dp(8));
+            choices.addView(choice, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
+            choice.setOnClickListener(view -> {
+                selectedCarIndex = index;
+                nativeSelectCar(index);
+                getPreferences(MODE_PRIVATE).edit().putInt("selected_vehicle", index).apply();
+                if (menuSelectedVehicle != null) menuSelectedVehicle.setText(VEHICLE_LABELS[index]);
+                closeModal(false);
+                if (resumeAfterPicker) {
+                    uiPaused = false;
+                    nativeSetPaused(false);
+                } else if (drivingStarted) {
+                    uiPaused = true;
+                    nativeSetPaused(true);
+                }
+            });
+        }
+        addPanelButton(panel, "CLOSE", false, () -> {
+            closeModal(false);
+            if (resumeAfterPicker) {
+                uiPaused = false;
+                nativeSetPaused(false);
+            } else if (drivingStarted) {
+                uiPaused = true;
+                nativeSetPaused(true);
+            }
+        });
     }
 
     private void startDriving() {
@@ -345,6 +592,9 @@ public final class MainActivity extends GameActivity {
             if (parent != null) parent.removeView(menuOverlay);
             menuOverlay = null;
         }
+        uiPaused = false;
+        nativeSetPaused(false);
+        addCameraDragArea();
         addTouchControls();
         addDriveHud();
         addCreditsEntry();
@@ -361,6 +611,14 @@ public final class MainActivity extends GameActivity {
         vehicleLayout.setMargins(dp(14), dp(12), 0, 0);
         decor.addView(vehicleButton, vehicleLayout);
         vehicleButton.setOnClickListener(view -> showVehiclePicker());
+
+        TextView pauseButton = makeMenuButton("Ⅱ  PAUSE", true);
+        pauseButton.setTextSize(11.0f);
+        FrameLayout.LayoutParams pauseLayout = new FrameLayout.LayoutParams(
+                dp(104), dp(38), Gravity.TOP | Gravity.END);
+        pauseLayout.setMargins(0, dp(12), dp(14), 0);
+        decor.addView(pauseButton, pauseLayout);
+        pauseButton.setOnClickListener(view -> showPauseMenu());
     }
 
     private void addCreditsEntry() {
