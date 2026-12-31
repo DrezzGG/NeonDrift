@@ -15,6 +15,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -23,7 +24,26 @@ import com.google.androidgamesdk.GameActivity;
 import java.io.InputStream;
 
 public final class MainActivity extends GameActivity {
+    private static final String[] VEHICLE_IDS = {
+            "ambulance", "delivery-flat", "delivery", "firetruck", "garbage-truck",
+            "hatchback-sports", "kart-oobi", "kart-oodi", "kart-ooli", "kart-oopi",
+            "kart-oozi", "police", "race-future", "race", "sedan-sports", "sedan",
+            "suv-luxury", "suv", "taxi", "tractor-police", "tractor-shovel",
+            "tractor", "truck-flat", "truck", "van"
+    };
+    private static final String[] VEHICLE_LABELS = {
+            "Ambulance", "Delivery Flatbed", "Delivery Van", "Fire Truck", "Garbage Truck",
+            "Sports Hatchback", "Kart Oobi", "Kart Oodi", "Kart Ooli", "Kart Oopi",
+            "Kart Oozi", "Police Car", "Future Racer", "Race Car", "Sports Sedan",
+            "Sedan", "Luxury SUV", "SUV", "Taxi", "Police Tractor", "Shovel Tractor",
+            "Tractor", "Flatbed Truck", "Truck", "Van"
+    };
+
     private boolean nativeLibraryLoaded;
+    private boolean drivingStarted;
+    private int selectedCarIndex = 5;
+    private FrameLayout menuOverlay;
+    private TextView menuSelectedVehicle;
     private boolean leftPressed;
     private boolean rightPressed;
     private boolean throttlePressed;
@@ -33,6 +53,7 @@ public final class MainActivity extends GameActivity {
     private static native void nativeSetControls(
             float throttle, float brake, float steering, float handbrake);
     private static native void nativeSetCrashStagePath(String path);
+    private static native void nativeSelectCar(int index);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -44,6 +65,11 @@ public final class MainActivity extends GameActivity {
             nativeLibraryLoaded = true;
             nativeSetCrashStagePath(
                     new java.io.File(getFilesDir(), "startup_stage.txt").getAbsolutePath());
+            selectedCarIndex = getPreferences(MODE_PRIVATE)
+                    .getInt("selected_vehicle", 5);
+            selectedCarIndex = Math.max(0, Math.min(
+                    VEHICLE_IDS.length - 1, selectedCarIndex));
+            nativeSelectCar(selectedCarIndex);
         } catch (LinkageError error) {
             CrashDiagnostics.writeStage(this, "java: native library load or JNI setup failed");
             throw error;
@@ -51,8 +77,7 @@ public final class MainActivity extends GameActivity {
         CrashDiagnostics.writeStage(this, "java: native library loaded; before GameActivity super.onCreate");
         super.onCreate(savedInstanceState);
         CrashDiagnostics.writeStage(this, "java: GameActivity super.onCreate completed");
-        addTouchControls();
-        addCreditsEntry();
+        addMainMenu();
     }
 
     @Override
@@ -190,6 +215,152 @@ public final class MainActivity extends GameActivity {
         addTouchButton(decor, "DRIFT", "Handbrake and drift",
                 "button_hexagon.png", Gravity.BOTTOM | Gravity.END,
                 0, 0, 62, 106, () -> handbrakePressed = true, () -> handbrakePressed = false);
+    }
+
+    private TextView makeMenuButton(String label, boolean primary) {
+        TextView button = new TextView(this);
+        button.setText(label);
+        button.setTextColor(primary ? Color.WHITE : Color.rgb(28, 42, 61));
+        button.setTextSize(14.0f);
+        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(18), dp(13), dp(18), dp(13));
+        button.setClickable(true);
+        button.setFocusable(true);
+        GradientDrawable background = new GradientDrawable();
+        background.setCornerRadius(dp(12));
+        background.setColor(primary ? Color.rgb(35, 91, 145) : Color.WHITE);
+        background.setStroke(dp(1), primary
+                ? Color.rgb(35, 91, 145) : Color.rgb(218, 226, 235));
+        button.setBackground(background);
+        return button;
+    }
+
+    private void addMainMenu() {
+        ViewGroup root = decorGroup();
+        if (!(root instanceof FrameLayout)) return;
+        FrameLayout decor = (FrameLayout) root;
+
+        menuOverlay = new FrameLayout(this);
+        menuOverlay.setBackgroundColor(Color.rgb(244, 247, 251));
+        menuOverlay.setClickable(true);
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setGravity(Gravity.CENTER_HORIZONTAL);
+        panel.setPadding(dp(26), dp(24), dp(26), dp(24));
+        GradientDrawable panelBackground = new GradientDrawable();
+        panelBackground.setColor(Color.WHITE);
+        panelBackground.setCornerRadius(dp(20));
+        panelBackground.setStroke(dp(1), Color.rgb(225, 231, 238));
+        panel.setBackground(panelBackground);
+        panel.setElevation(dp(10));
+
+        TextView title = new TextView(this);
+        title.setText("NEONDRIFT");
+        title.setTextColor(Color.rgb(20, 31, 47));
+        title.setTextSize(30.0f);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        title.setGravity(Gravity.CENTER);
+        panel.addView(title, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText("2.5D CITY DRIFT  •  MOBILE PROTOTYPE");
+        subtitle.setTextColor(Color.rgb(112, 126, 145));
+        subtitle.setTextSize(10.0f);
+        subtitle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams subtitleLayout = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subtitleLayout.topMargin = dp(6);
+        panel.addView(subtitle, subtitleLayout);
+
+        menuSelectedVehicle = new TextView(this);
+        menuSelectedVehicle.setText(VEHICLE_LABELS[selectedCarIndex]);
+        menuSelectedVehicle.setTextColor(Color.rgb(43, 59, 78));
+        menuSelectedVehicle.setTextSize(15.0f);
+        menuSelectedVehicle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        menuSelectedVehicle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams selectedLayout = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        selectedLayout.topMargin = dp(24);
+        panel.addView(menuSelectedVehicle, selectedLayout);
+
+        TextView choose = makeMenuButton("PILIH KENDARAAN", false);
+        LinearLayout.LayoutParams chooseLayout = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        chooseLayout.topMargin = dp(12);
+        panel.addView(choose, chooseLayout);
+        choose.setOnClickListener(view -> showVehiclePicker());
+
+        TextView start = makeMenuButton("MULAI BERKENDARA", true);
+        LinearLayout.LayoutParams startLayout = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+        startLayout.topMargin = dp(12);
+        panel.addView(start, startLayout);
+        start.setOnClickListener(view -> startDriving());
+
+        TextView credits = new TextView(this);
+        credits.setText("CREDITS  •  BUILD 0.1");
+        credits.setTextColor(Color.rgb(128, 141, 158));
+        credits.setTextSize(10.0f);
+        credits.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams creditsLayout = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
+        creditsLayout.topMargin = dp(8);
+        panel.addView(credits, creditsLayout);
+        credits.setOnClickListener(view -> showCredits());
+
+        FrameLayout.LayoutParams panelLayout = new FrameLayout.LayoutParams(
+                dp(380), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        panelLayout.setMargins(dp(18), dp(14), dp(18), dp(14));
+        menuOverlay.addView(panel, panelLayout);
+        decor.addView(menuOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private void showVehiclePicker() {
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Pilih kendaraan")
+                .setSingleChoiceItems(VEHICLE_LABELS, selectedCarIndex, (window, which) -> {
+                    selectedCarIndex = which;
+                    nativeSelectCar(which);
+                    getPreferences(MODE_PRIVATE).edit()
+                            .putInt("selected_vehicle", which).apply();
+                    if (menuSelectedVehicle != null) {
+                        menuSelectedVehicle.setText(VEHICLE_LABELS[which]);
+                    }
+                    window.dismiss();
+                })
+                .setNegativeButton("TUTUP", null)
+                .create();
+        dialog.show();
+    }
+
+    private void startDriving() {
+        if (drivingStarted) return;
+        drivingStarted = true;
+        if (menuOverlay != null) {
+            ViewGroup parent = (ViewGroup) menuOverlay.getParent();
+            if (parent != null) parent.removeView(menuOverlay);
+            menuOverlay = null;
+        }
+        addTouchControls();
+        addDriveHud();
+        addCreditsEntry();
+    }
+
+    private void addDriveHud() {
+        ViewGroup root = decorGroup();
+        if (!(root instanceof FrameLayout)) return;
+        FrameLayout decor = (FrameLayout) root;
+        TextView vehicleButton = makeMenuButton("CAR  ▾", false);
+        vehicleButton.setTextSize(11.0f);
+        FrameLayout.LayoutParams vehicleLayout = new FrameLayout.LayoutParams(
+                dp(112), dp(38), Gravity.TOP | Gravity.START);
+        vehicleLayout.setMargins(dp(14), dp(12), 0, 0);
+        decor.addView(vehicleButton, vehicleLayout);
+        vehicleButton.setOnClickListener(view -> showVehiclePicker());
     }
 
     private void addCreditsEntry() {
