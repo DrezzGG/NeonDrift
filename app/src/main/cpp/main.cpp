@@ -7,7 +7,9 @@
 
 #include "game-activity/native_app_glue/android_native_app_glue.h"
 #include "AssetLoader.h"
+#include "AudioEngine.h"
 
+#include <array>
 #include <chrono>
 #include <thread>
 
@@ -27,7 +29,9 @@ struct EngineState {
     bool hasWindow = false;
     bool paused = true;
     ModelAsset playerCar;
-    AudioClip engineIdle;
+    std::array<AudioClip, 6> engineLayers;
+    AudioClip tireSkid;
+    AudioEngine audio;
 };
 
 void destroyEgl(EglState& state) {
@@ -168,12 +172,14 @@ void handleAppCommand(android_app* app, std::int32_t command) {
 
         case APP_CMD_PAUSE:
             engine->paused = true;
+            engine->audio.setPaused(true);
             destroyEgl(engine->egl);
-            LOGI("Game paused; EGL context released");
+            LOGI("Game paused; EGL released and audio muted");
             break;
 
         case APP_CMD_RESUME:
             engine->paused = false;
+            engine->audio.setPaused(false);
             LOGI("Game resumed; EGL will be recreated if needed");
             break;
 
@@ -193,14 +199,59 @@ extern "C" void android_main(android_app* app) {
 
     const bool modelLoaded =
         loadGlbModel(assets, "models/player_car.glb", engine.playerCar);
-    const bool engineAudioLoaded =
-        loadOggClip(assets, "audio/engine_idle.ogg", engine.engineIdle);
 
-    LOGI("Asset startup: model=%s, vertices=%zu, parts=%zu, engine_audio=%s",
+    const char* enginePaths[6] = {
+        "audio/engine/loop_0.wav",
+        "audio/engine/loop_1.wav",
+        "audio/engine/loop_2.wav",
+        "audio/engine/loop_3.wav",
+        "audio/engine/loop_4.wav",
+        "audio/engine/loop_5.wav"
+    };
+    std::array<const AudioClip*, 6> engineClipPointers{};
+    int loadedEngineLayers = 0;
+
+    for (std::size_t i = 0; i < engine.engineLayers.size(); ++i) {
+        if (loadAudioClip(assets, enginePaths[i], engine.engineLayers[i])) {
+            engineClipPointers[i] = &engine.engineLayers[i];
+            ++loadedEngineLayers;
+        }
+    }
+
+    const bool skidLoaded = loadAudioClip(
+        assets, "audio/sfx/tires_squal_loop.wav", engine.tireSkid);
+    engine.audio.setEngineLayers(engineClipPointers);
+    engine.audio.setSkidClip(skidLoaded ? &engine.tireSkid : nullptr);
+
+    // Vehicle physics will drive this normalized value in the drift stage.
+    // For the bootstrap APK, start with the lowest RPM layer when available.
+    engine.audio.setEngineSpeed(0.0f);
+    engine.audio.setSkidAmount(0.0f);
+    engine.audio.setPaused(true);
+    const bool audioOutputStarted = engine.audio.start();
+
+    // The long Kart Game MP3 is packaged for easy remapping, but stays silent
+    // until its audible content is identified and assigned to a specific event.
+    AAsset* unassignedSfx = assets != nullptr
+        ? AAssetManager_open(
+              assets, "audio/unclassified/sfx_kart_game.mp3", AASSET_MODE_BUFFER)
+        : nullptr;
+    if (unassignedSfx != nullptr) {
+        const off_t sfxBytes = AAsset_getLength(unassignedSfx);
+        LOGI("Unassigned Kart SFX MP3 is packaged (%lld bytes); not auto-played",
+             static_cast<long long>(sfxBytes));
+        AAsset_close(unassignedSfx);
+    } else {
+        LOGI("Unassigned Kart SFX MP3 not present; its mapping remains optional");
+    }
+
+    LOGI("Asset startup: model=%s, vertices=%zu, parts=%zu, engine_layers=%d/6, skid=%s, oboe=%s",
          modelLoaded ? "GLB" : "primitive fallback",
          engine.playerCar.vertices.size(),
          engine.playerCar.parts.size(),
-         engineAudioLoaded ? "decoded (Oboe output pending)" : "silent");
+         loadedEngineLayers,
+         skidLoaded ? "ready" : "silent",
+         audioOutputStarted ? "started" : "silent fallback");
 
     while (app->destroyRequested == 0) {
         int events = 0;
@@ -244,6 +295,7 @@ extern "C" void android_main(android_app* app) {
         }
     }
 
+    engine.audio.stop();
     destroyEgl(engine.egl);
     app->userData = nullptr;
     LOGI("NeonDrift native loop stopped");
