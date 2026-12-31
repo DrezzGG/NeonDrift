@@ -1,19 +1,22 @@
 # NeonDrift — asset and third-party credits
 
-This file records the source and license information currently known. User-supplied audio is marked **TBD** until its original source and redistribution terms are confirmed.
+This file records the source and license information currently known. Assets with unverified origin or redistribution terms are excluded from release APK builds until verified.
 
 ## Game assets
 
 | Asset | Source | License | Notes |
 |---|---|---|---|
-| app/src/main/assets/models/player_car.glb | Kenney, Car Kit 3.1, Models/GLB format/hatchback-sports.glb | CC0 1.0 Universal | The supplied ZIP's License.txt states CC0 1.0. Credit to Kenney / www.kenney.nl is appreciated but not required. The selected GLB has been extracted from the chat attachment; it can be uploaded directly to this path. Alternatively, the build workflow can extract it from kenney_car-kit.zip at the repository root on branch assets. |
-| audio/engine/loop_0.wav through loop_5.wav | Uploaded by project owner to branch assets | **TBD — original source/license not provided** | Mono PCM WAV, 16-bit, 44.1 kHz. Used as six configurable engine RPM layers. |
-| audio/sfx/tires_squal_loop.wav | Uploaded by project owner to branch assets | **TBD — original source/license not provided** | Mono PCM WAV, 24-bit, 96 kHz. Used as tire skid/squeal loop. |
-| audio/unclassified/sfx_kart_game.mp3 | Uploaded by project owner to branch assets | **TBD — original source/license not provided** | MPEG-1 Layer III, 44.1 kHz, 192 kbps, approximately 81.9 seconds. ID3 encoder tag reports GarageBand 5.1C. Audible contents were not verified; it is packaged but not auto-played. |
+| app/src/main/assets/models/player_car.glb | Kenney, Car Kit 3.1, Models/GLB format/hatchback-sports.glb | CC0 1.0 Universal | The supplied ZIP's License.txt states CC0 1.0. Credit to Kenney / www.kenney.nl is appreciated but not required. The selected GLB can be uploaded directly to this path or extracted from kenney_car-kit.zip at the repository root on branch assets. |
+| loop_0.wav through loop_5.wav | domasx2, [Racing Car Engine Sound Loops](https://opengameart.org/content/racing-car-engine-sound-loops) | CC0 | Six engine RPM layers. Attribution is not required by CC0; source and author are recorded here for provenance. |
+| tires_squal_loop.wav | Source being checked by project owner | **UNVERIFIED** | Not staged into Android assets or included in release APKs. Keep the runtime channel on its silent fallback until the source and redistribution license are confirmed. |
+| sfx kart game.mp3 | Source being checked by project owner | **UNVERIFIED** | Not staged into Android assets or included in release APKs. Audible contents and redistribution license are not verified. |
 
-### User-provided audio license check
+### Audio release policy
 
-The audio files are preserved and included in the development build. Before distributing NeonDrift, the project owner must confirm that these files were created by them or that their source licenses permit redistribution in a game.
+- Only the six engine loops from domasx2 / OpenGameArt (CC0) are currently cleared for packaging.
+- `tires_squal_loop.wav` and `sfx kart game.mp3` remain **UNVERIFIED** and must not be included in release APKs until their sources and redistribution permissions are confirmed.
+- Runtime defaults for unverified channels are empty paths, so those channels remain silent. The engine layers continue to work.
+- Original files may remain in the repository for review, but the staging script explicitly removes any stale copies from Android asset output before packaging.
 
 ## Third-party code and runtime dependencies
 
@@ -29,8 +32,9 @@ The audio files are preserved and included in the development build. Before dist
 
 ## Asset staging
 
-- Original user audio files remain at the repository root and are copied into Android assets by scripts/stage_assets.sh during GitHub Actions builds.
-- The Kenney ZIP is not required to be manually extracted on a phone. Upload it as kenney_car-kit.zip to the root of branch assets; the workflow extracts only hatchback-sports.glb.
+- `scripts/stage_assets.sh` copies only the six verified CC0 engine loops into Android assets.
+- Unverified tire and MP3 files are explicitly removed from the Android asset output, including stale copies from earlier builds.
+- The Kenney ZIP is not required to be manually extracted on a phone. Upload it as `kenney_car-kit.zip` to the root of branch `assets`; the workflow extracts only `hatchback-sports.glb`.
 - If the model is absent or invalid, the C++ loader creates a primitive fallback vehicle.
 - If an audio file is absent or invalid, the affected channel stays silent and a warning is written to Logcat.
 
