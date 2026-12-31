@@ -387,7 +387,7 @@ public final class MainActivity extends GameActivity {
             nativeSetGraphicsOptions(fxaaEnabled, msaaEnabled);
         });
         CheckBox sgsr = new CheckBox(this);
-        sgsr.setText("SNAPDRAGON SGSR  •  ON / OFF");
+        sgsr.setText("SNAPDRAGON SGSR REQUEST  •  ON / OFF");
         sgsr.setTextColor(Color.rgb(220, 235, 246));
         sgsr.setButtonTintList(ColorStateList.valueOf(Color.rgb(55, 185, 211)));
         sgsr.setChecked(sgsrEnabled);

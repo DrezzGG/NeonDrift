@@ -4,10 +4,9 @@ This file records the source, license, and processing history for third-party as
 
 ## Game assets
 
-| `low_poly_race_track.glb` | elhayel77, [Low poly race track](https://sketchfab.com/3d-models/low-poly-race-track-d672faf6f9674ca1833921dba1984a9c) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | Embedded GLB track mesh and PNG texture, loaded at runtime. Attribution required. |
-
 | Asset | Source | License | Notes |
 |---|---|---|---|
+| `low_poly_race_track.glb` | elhayel77, [Low poly race track](https://sketchfab.com/3d-models/low-poly-race-track-d672faf6f9674ca1833921dba1984a9c) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | Embedded GLB track mesh and PNG texture, loaded at runtime. Attribution required. |
 | `models/hatchback-sports.glb` and `models/Textures/colormap.png` | Kenney, Car Kit 3.1, `Models/GLB format/hatchback-sports.glb` and `Models/FBX format/Textures/colormap.png` | CC0 1.0 Universal | Extracted byte-for-byte from the root `kenney_car-kit.zip` during staging. The GLB is the runtime player vehicle; the shared Kenney colormap is staged separately for GLB URI lookup. |
 | `ui/mobile_controls/` | Kenney, Mobile Controls (1.0), created/distributed by Kenney on 2025-08-09 | CC0 1.0 Universal | Archive files are extracted without edits into Android assets; the original `License.txt` is included. Optional credit: Kenney / www.kenney.nl. |
 | `loop_0.wav` through `loop_5.wav` | domasx2, [Racing Car Engine Sound Loops](https://opengameart.org/content/racing-car-engine-sound-loops) | CC0 | Six engine RPM layers. Source files are copied without trimming or re-encoding. |

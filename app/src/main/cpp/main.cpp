@@ -1102,9 +1102,12 @@ void drawFrame(EglState& egl, RendererState& renderer,
     if(!renderer.ready){glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,width,height);glClearColor(0.985f,0.99f,1.0f,1.0f);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);return;}
     // PowerVR automatically selects the portable GSR1 path at reduced resolution.
     // Qualcomm SGSR is not linked in this build; the switch therefore chooses our GSR1 fallback.
-    const bool useGsr1 = renderer.isPowerVR ||
-        gSgsrEnabled.load(std::memory_order_relaxed);
-    const float renderScale = renderer.isPowerVR ? 0.75f : (useGsr1 ? 0.82f : 1.0f);
+    const bool gsrShaderReady = renderer.gsrProgram != 0 &&
+                                renderer.fxaaVertexBuffer != 0;
+    const bool useGsr1 = gsrShaderReady && (renderer.isPowerVR ||
+        gSgsrEnabled.load(std::memory_order_relaxed));
+    const float renderScale = useGsr1
+        ? (renderer.isPowerVR ? 0.75f : 0.82f) : 1.0f;
     const bool targetsReady = ensureFrameTargets(
         renderer, width, height, gMsaaEnabled.load(std::memory_order_relaxed), renderScale);
     const int activeWidth = targetsReady ? renderer.renderWidth : width;
