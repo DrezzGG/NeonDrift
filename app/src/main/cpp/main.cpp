@@ -437,6 +437,10 @@ bool initializeRenderer(const ModelAsset& model,
     glGetIntegerv(GL_MAJOR_VERSION, &glMajor);
     glGetIntegerv(GL_MINOR_VERSION, &glMinor);
     renderer.supportsEs32 = glMajor > 3 || (glMajor == 3 && glMinor >= 2);
+    LOGI("GLES capability: %d.%d; ES3.2=%s; compute path=%s",
+         glMajor, glMinor,
+         renderer.supportsEs32 ? "yes" : "no",
+         (glMajor > 3 || (glMajor == 3 && glMinor >= 1)) ? "available" : "CPU fallback");
 
     // Build the dynamic smoke SSBO/VBO once; ES 3.0 falls back to CPU updates.
     glGenBuffers(1, &renderer.particleBuffer);
@@ -761,7 +765,7 @@ void drawFrame(EglState& egl, RendererState& renderer,
     glActiveTexture(GL_TEXTURE0);
     if (renderer.texture != 0) glBindTexture(GL_TEXTURE_2D, renderer.texture);
     glUniform1i(renderer.hasTextureLocation, renderer.texture != 0 ? 1 : 0);
-    glUniform1i(floorModeLocation, 0);
+    glUniform1i(renderer.floorModeLocation, 0);
     glUniform3f(renderer.tintLocation, 1.0f, 1.0f, 1.0f);
 
     float translation[16], rotation[16], carTransform[16];
