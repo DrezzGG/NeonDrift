@@ -108,18 +108,13 @@ public final class MainActivity extends GameActivity {
         button.setFocusable(true);
         button.setElevation(dp(7));
 
-        GradientDrawable background = new GradientDrawable();
-        background.setShape(GradientDrawable.OVAL);
-        background.setColor(Color.argb(150, 7, 17, 38));
-        background.setStroke(dp(2), Color.argb(220, 104, 194, 255));
-        button.setBackground(background);
-
+        boolean spriteLoaded = false;
         if (spriteFile != null) {
             String spritePath = "ui/mobile_controls/Sprites/Style F/Default/" + spriteFile;
             try (InputStream input = getAssets().open(spritePath)) {
                 Bitmap bitmap = BitmapFactory.decodeStream(input);
                 if (bitmap != null) {
-                    int iconSize = dp(42);
+                    int iconSize = dp(48);
                     Bitmap scaled = Bitmap.createScaledBitmap(
                             bitmap, iconSize, iconSize, true);
                     if (scaled != bitmap) bitmap.recycle();
@@ -128,10 +123,20 @@ public final class MainActivity extends GameActivity {
                     button.setCompoundDrawablesWithIntrinsicBounds(null, icon, null, null);
                     button.setCompoundDrawablePadding(dp(1));
                     button.setTextSize(9.0f);
+                    button.setBackgroundColor(Color.TRANSPARENT);
+                    spriteLoaded = true;
                 }
             } catch (Exception ignored) {
                 // Keep the labeled fallback control if the source sprite is unavailable.
             }
+        }
+
+        if (!spriteLoaded) {
+            GradientDrawable background = new GradientDrawable();
+            background.setShape(GradientDrawable.OVAL);
+            background.setColor(Color.argb(150, 7, 17, 38));
+            background.setStroke(dp(2), Color.argb(220, 104, 194, 255));
+            button.setBackground(background);
         }
         return button;
     }
@@ -229,7 +234,7 @@ public final class MainActivity extends GameActivity {
                 "https://opengameart.org/content/supertuxkart-sound-effects\n" +
                 "The source bank is packaged unchanged and is not auto-played as one sound.\n\n" +
                 "KENNEY CAR KIT 3.1\n" +
-                "hatchback-sports.glb and colormap.png — CC0 1.0 Universal.\n" +
+                "25 vehicle GLB models and their shared colormap — CC0 1.0 Universal.\n" +
                 "https://kenney.nl/\n\n" +
                 "KENNEY MOBILE CONTROLS 1.0\n" +
                 "Touch-control images — CC0 1.0 Universal.\n" +
