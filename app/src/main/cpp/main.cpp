@@ -1151,7 +1151,8 @@ void drawFrame(EglState& egl, RendererState& renderer,
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, renderer.groundIndexBuffer);
     bindVertexLayout();
     float groundModel[16];
-    mat4Translation(vehicle.x, 0.0f, vehicle.z, groundModel);
+    const float backgroundY = engine.trackMapLoaded ? -1.0f : 0.0f;
+    mat4Translation(vehicle.x, backgroundY, vehicle.z, groundModel);
     glUniformMatrix4fv(renderer.modelLocation, 1, GL_FALSE, groundModel);
     glUniform1i(renderer.hasTextureLocation, 0);
     glUniform1i(renderer.floorModeLocation, 1);
@@ -1199,7 +1200,7 @@ void drawFrame(EglState& egl, RendererState& renderer,
     std::vector<MarkVertex>& marks = engine.markVertices;
     marks.clear();
     if(marks.capacity()<kSkidMarkCount*36+102)marks.reserve(kSkidMarkCount*36+102);
-    const float decalY = engine.trackMapLoaded ? 0.025f : -0.13f;
+    const float decalY = engine.trackMapLoaded ? 0.08f : -0.13f;
     auto appendMarkQuad=[&marks,&vehicle,decalY](float x,float z,float yaw,float lateral,float alpha){
         const float fx=std::sin(yaw),fz=std::cos(yaw),sx=std::cos(yaw),sz=-std::sin(yaw);
         const float cx=x-fx*0.92f+sx*lateral,cz=z-fz*0.92f+sz*lateral;
