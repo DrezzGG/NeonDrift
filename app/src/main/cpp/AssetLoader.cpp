@@ -557,3 +557,135 @@ bool loadAudioClip(AAssetManager* manager, const char* path, AudioClip& out) {
     ASSET_LOGW("Unsupported audio extension for %s; clip left silent", path);
     return false;
 }
+
+namespace {
+bool readJsonStringValue(const std::string& json,
+                         const std::string& key,
+                         std::size_t searchFrom,
+                         std::string& value,
+                         std::size_t* nextPosition = nullptr) {
+    const std::string quotedKey = "\"" + key + "\"";
+    std::size_t position = json.find(quotedKey, searchFrom);
+    if (position == std::string::npos) return false;
+
+    position = json.find(':', position + quotedKey.size());
+    if (position == std::string::npos) return false;
+    position = json.find('"', position + 1);
+    if (position == std::string::npos) return false;
+
+    const std::size_t valueStart = position + 1;
+    const std::size_t valueEnd = json.find('"', valueStart);
+    if (valueEnd == std::string::npos) return false;
+
+    value.assign(json, valueStart, valueEnd - valueStart);
+    if (nextPosition != nullptr) *nextPosition = valueEnd + 1;
+    return true;
+}
+
+bool isSafeRelativeAssetPath(const std::string& path) {
+    if (path.empty() || path.front() == '/' ||
+        path.find('\\') != std::string::npos) {
+        return false;
+    }
+    std::size_t start = 0;
+    while (start < path.size()) {
+        const std::size_t end = path.find('/', start);
+        const std::string part = path.substr(
+            start, end == std::string::npos ? std::string::npos : end - start);
+        if (part == ".." || part == ".") return false;
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    return true;
+}
+} // namespace
+
+bool loadAudioAssetMap(
+    AAssetManager* manager,
+    const char* assetPath,
+    AudioAssetMap& output) {
+    output = AudioAssetMap{};
+
+    if (manager == nullptr || assetPath == nullptr || assetPath[0] == '\0') {
+        ASSET_LOGW("Audio map unavailable; using built-in default paths");
+        return false;
+    }
+
+    AAsset* asset = AAssetManager_open(manager, assetPath, AASSET_MODE_BUFFER);
+    if (asset == nullptr) {
+        ASSET_LOGW("Audio map not found: %s; using built-in default paths", assetPath);
+        return false;
+    }
+
+    const off_t length = AAsset_getLength(asset);
+    constexpr off_t kMaxAudioMapBytes = 64 * 1024;
+    if (length <= 0 || length > kMaxAudioMapBytes) {
+        ASSET_LOGW("Audio map has invalid size: %s", assetPath);
+        AAsset_close(asset);
+        return false;
+    }
+
+    std::string json(static_cast<std::size_t>(length), '\0');
+    std::size_t offset = 0;
+    while (offset < json.size()) {
+        const int count = AAsset_read(
+            asset, &json[offset], json.size() - offset);
+        if (count <= 0) {
+            ASSET_LOGW("Could not read audio map: %s", assetPath);
+            AAsset_close(asset);
+            output = AudioAssetMap{};
+            return false;
+        }
+        offset += static_cast<std::size_t>(count);
+    }
+    AAsset_close(asset);
+
+    std::string runtimeBase = "audio/";
+    (void)readJsonStringValue(json, "runtime_base", 0, runtimeBase);
+    if (!runtimeBase.empty() && runtimeBase.back() != '/') {
+        runtimeBase.push_back('/');
+    }
+
+    std::size_t enginePosition = json.find("\"engine_layers\"");
+    if (enginePosition != std::string::npos) {
+        for (std::size_t i = 0; i < output.engineLayers.size(); ++i) {
+            std::string relativePath;
+            std::size_t next = enginePosition;
+            if (!readJsonStringValue(json, "file", enginePosition,
+                                     relativePath, &next)) {
+                ASSET_LOGW("Audio map has fewer than six engine layers; remaining defaults retained");
+                break;
+            }
+            enginePosition = next;
+            if (isSafeRelativeAssetPath(relativePath)) {
+                output.engineLayers[i] = runtimeBase + relativePath;
+            } else {
+                ASSET_LOGW("Unsafe engine audio path ignored at layer %zu", i);
+            }
+        }
+    }
+
+    std::string relativeSkid;
+    if (readJsonStringValue(json, "tire_skid_loop", 0, relativeSkid) &&
+        isSafeRelativeAssetPath(relativeSkid)) {
+        output.tireSkidLoop = runtimeBase + relativeSkid;
+    }
+
+    const std::size_t unassignedPosition = json.find("\"unassigned_audio\"");
+    if (unassignedPosition != std::string::npos) {
+        std::string relativeSfx;
+        if (readJsonStringValue(json, "file", unassignedPosition, relativeSfx) &&
+            isSafeRelativeAssetPath(relativeSfx)) {
+            output.unassignedSfx = runtimeBase + relativeSfx;
+        }
+    }
+
+    ASSET_LOGI("Audio map loaded from %s", assetPath);
+    for (std::size_t i = 0; i < output.engineLayers.size(); ++i) {
+        ASSET_LOGI("Engine layer %zu -> %s", i, output.engineLayers[i].c_str());
+    }
+    ASSET_LOGI("Tire skid loop -> %s", output.tireSkidLoop.c_str());
+    ASSET_LOGI("Unassigned SFX -> %s", output.unassignedSfx.c_str());
+    return true;
+}
+
