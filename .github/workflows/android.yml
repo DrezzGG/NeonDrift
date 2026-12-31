@@ -40,12 +40,24 @@ jobs:
       - name: Build debug APKs
         run: gradle --no-daemon :app:assembleDebug
 
-      - name: Upload APKs and staged audio manifest
+      - name: Verify APK contains vehicle model and texture
+        run: |
+          APK=app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+          test -f "$APK"
+          unzip -l "$APK" | grep -F 'assets/models/hatchback-sports.glb'
+          unzip -l "$APK" | grep -F 'assets/models/Textures/colormap.png'
+          unzip -l "$APK" | grep -F 'assets/ui/mobile_controls_manifest.txt'
+
+      - name: Upload APKs and staged asset manifests
         uses: actions/upload-artifact@v4
         with:
           name: NeonDrift-audio-debug-apks
           path: |
             app/build/outputs/apk/debug/*.apk
             app/src/main/assets/audio/race_events/manifest.txt
+            app/src/main/assets/models/source_manifest.txt
+            app/src/main/assets/ui/mobile_controls_manifest.txt
+            app/src/main/assets/models/hatchback-sports.glb
+            app/src/main/assets/models/Textures/colormap.png
           if-no-files-found: error
           retention-days: 14

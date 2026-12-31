@@ -5,10 +5,11 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ANDROID_ASSETS="$ROOT/app/src/main/assets"
 AUDIO_DIR="$ANDROID_ASSETS/audio"
 MODEL_DIR="$ANDROID_ASSETS/models"
+UI_DIR="$ANDROID_ASSETS/ui"
 
 mkdir -p "$AUDIO_DIR/engine" "$AUDIO_DIR/sfx" "$AUDIO_DIR/sfxbank" \
          "$AUDIO_DIR/unclassified" "$AUDIO_DIR/music" "$AUDIO_DIR/race_events" \
-         "$MODEL_DIR"
+         "$MODEL_DIR" "$UI_DIR"
 
 copy_optional() {
     local source="$1"
@@ -29,25 +30,85 @@ for index in 0 1 2 3 4 5; do
     copy_optional "loop_${index}.wav" "$AUDIO_DIR/engine/loop_${index}.wav"
 done
 
-# CC BY 3.0 tire skid audio and CC0 SuperTuxKart SFX source bank.
+# CC BY 3.0 tire skid audio. Keep the original WAV bytes unchanged.
 copy_optional "tires_squal_loop.wav" "$AUDIO_DIR/sfx/tires_squal_loop.wav"
+
+# Scribe's CC0 SuperTuxKart collection remains a source bank, not a one-shot.
+# Do not auto-play it until individual effect boundaries and identities are verified.
 copy_optional "sfx kart game.mp3" "$AUDIO_DIR/sfxbank/sfx_kart_game.mp3"
 
 # CC0 menu and drift tracks by MintoDog.
-copy_optional "racing_game_menu_bpm165.mp3" \
-    "$AUDIO_DIR/music/racing_game_menu_bpm165.mp3"
-copy_optional "darkness_road_climax_remake_bpm180.mp3" \
-    "$AUDIO_DIR/music/darkness_road_climax_remake_bpm180.mp3"
+copy_optional "racing_game_menu_bpm165.mp3" "$AUDIO_DIR/music/racing_game_menu_bpm165.mp3"
+copy_optional "darkness_road_climax_remake_bpm180.mp3" "$AUDIO_DIR/music/darkness_road_climax_remake_bpm180.mp3"
 
-# Extract the named race-event cues by original archive filename. The ZIP is
-# checked in at repository root; source members are extracted without edits.
+# Kenney Car Kit: stage the requested GLB and colormap by archive member path.
+KENNEY_ZIP="$ROOT/kenney_car-kit.zip"
+if [[ -f "$KENNEY_ZIP" ]]; then
+    unzip -tq "$KENNEY_ZIP"
+    KENNEY_ENTRIES="$(unzip -Z1 "$KENNEY_ZIP")"
+    MODEL_ENTRY="$(printf '%s\n' "$KENNEY_ENTRIES" | grep -iE '(^|/)Models/GLB format/hatchback-sports\.glb$' | head -n 1 || true)"
+    TEXTURE_ENTRY="$(printf '%s\n' "$KENNEY_ENTRIES" | grep -iE '(^|/)Textures/colormap\.png$' | head -n 1 || true)"
+    if [[ -z "$MODEL_ENTRY" || -z "$TEXTURE_ENTRY" ]]; then
+        echo "::error::kenney_car-kit.zip is missing Models/GLB format/hatchback-sports.glb or Textures/colormap.png"
+        exit 1
+    fi
+    mkdir -p "$MODEL_DIR/Textures"
+    unzip -p "$KENNEY_ZIP" "$MODEL_ENTRY" > "$MODEL_DIR/hatchback-sports.glb"
+    unzip -p "$KENNEY_ZIP" "$TEXTURE_ENTRY" > "$MODEL_DIR/Textures/colormap.png"
+    [[ "$(od -An -t x1 -N4 "$MODEL_DIR/hatchback-sports.glb" | tr -d ' \n')" == "676c5446" ]]
+    [[ "$(od -An -t x1 -N8 "$MODEL_DIR/Textures/colormap.png" | tr -d ' \n')" == "89504e470d0a1a0a" ]]
+    {
+        printf 'model_entry=%s\n' "$MODEL_ENTRY"
+        printf 'model_output=models/hatchback-sports.glb\n'
+        printf 'texture_entry=%s\n' "$TEXTURE_ENTRY"
+        printf 'texture_output=models/Textures/colormap.png\n'
+    } | tee "$MODEL_DIR/source_manifest.txt"
+    echo "Kenney hatchback-sports GLB and colormap staged unchanged."
+else
+    echo "::warning::kenney_car-kit.zip missing; using legacy player model fallback if present."
+    PLAYER_MODEL="$MODEL_DIR/player_car.glb"
+    MODEL_ARCHIVE="$MODEL_DIR/player_car.glb.xz"
+    if [[ ! -s "$PLAYER_MODEL" && -s "$MODEL_ARCHIVE" ]]; then
+        TEMP_MODEL="$PLAYER_MODEL.tmp"
+        if xz -t "$MODEL_ARCHIVE" && xz -dc "$MODEL_ARCHIVE" > "$TEMP_MODEL" &&
+           [[ "$(od -An -t x1 -N4 "$TEMP_MODEL" | tr -d ' \n')" == "676c5446" ]]; then
+            mv "$TEMP_MODEL" "$PLAYER_MODEL"
+        else
+            rm -f "$TEMP_MODEL"
+        fi
+    fi
+fi
+
+# Preserve the complete provided touch-control pack in Android assets.
+CONTROLS_ZIP="$ROOT/mobile-controls-1.0.zip"
+CONTROLS_DIR="$UI_DIR/mobile_controls"
+CONTROLS_MANIFEST="$UI_DIR/mobile_controls_manifest.txt"
+if [[ -f "$CONTROLS_ZIP" ]]; then
+    unzip -tq "$CONTROLS_ZIP"
+    rm -rf "$CONTROLS_DIR"
+    mkdir -p "$CONTROLS_DIR"
+    unzip -oq "$CONTROLS_ZIP" -d "$CONTROLS_DIR"
+    find "$CONTROLS_DIR" -type f -printf '%P\n' | sort > "$CONTROLS_MANIFEST"
+    echo "Mobile controls staged: $(wc -l < "$CONTROLS_MANIFEST") files"
+    while IFS= read -r doc; do
+        case "${doc,,}" in
+            *.txt|*.md|*license*|*readme*)
+                echo "--- mobile-controls metadata: $doc ---"
+                sed -n '1,120p' "$CONTROLS_DIR/$doc" || true
+                ;;
+        esac
+    done < "$CONTROLS_MANIFEST"
+else
+    echo "::warning::mobile-controls-1.0.zip not found; touch controls will use drawn fallback buttons."
+fi
+
+# Extract the named race-event cues by original archive filename.
 RACE_ZIP="$ROOT/mp3_racing_game_finish_jingle.zip"
 RACE_MANIFEST="$AUDIO_DIR/race_events/manifest.txt"
 : > "$RACE_MANIFEST"
 if [[ -f "$RACE_ZIP" ]]; then
     ZIP_ENTRIES="$(unzip -Z1 "$RACE_ZIP")"
     declare -a USED_ENTRIES=()
-
     choose_entry() {
         local pattern="$1"
         local entry base lower used
@@ -57,36 +118,24 @@ if [[ -f "$RACE_ZIP" ]]; then
             base="${entry##*/}"
             lower="${base,,}"
             used=0
-            for item in "${USED_ENTRIES[@]}"; do
-                [[ "$item" == "$entry" ]] && used=1
-            done
+            for item in "${USED_ENTRIES[@]}"; do [[ "$item" == "$entry" ]] && used=1; done
             [[ "$used" -eq 0 ]] || continue
-            if [[ "$lower" =~ $pattern ]]; then
-                printf '%s' "$entry"
-                return 0
-            fi
+            if [[ "$lower" =~ $pattern ]]; then printf '%s' "$entry"; return 0; fi
         done <<< "$ZIP_ENTRIES"
         return 1
     }
-
     stage_race_cue() {
-        local cue="$1"
-        local pattern="$2"
-        local destination="$AUDIO_DIR/race_events/$cue.mp3"
-        local selected
+        local cue="$1" pattern="$2" destination="$AUDIO_DIR/race_events/$cue.mp3" selected
         selected="$(choose_entry "$pattern" || true)"
         if [[ -n "$selected" ]]; then
             unzip -p "$RACE_ZIP" "$selected" > "$destination"
             USED_ENTRIES+=("$selected")
             printf '%s <- %s\n' "$cue" "$selected" | tee -a "$RACE_MANIFEST"
-            echo "Staged race cue: $selected -> $destination"
         else
             rm -f "$destination"
             printf '%s <- NOT FOUND (silent fallback)\n' "$cue" | tee -a "$RACE_MANIFEST"
-            echo "::warning::No MP3 filename matched '$cue'; cue stays silent"
         fi
     }
-
     stage_race_cue "course_intro" "course.intro"
     stage_race_cue "start" "start.grid"
     stage_race_cue "countdown" "countdown"
@@ -99,23 +148,4 @@ else
     printf 'Race event archive missing; all cues silent.\n' > "$RACE_MANIFEST"
 fi
 
-# The starter vehicle is checked into Git in losslessly-compressed form.
-PLAYER_MODEL="$MODEL_DIR/player_car.glb"
-MODEL_ARCHIVE="$MODEL_DIR/player_car.glb.xz"
-if [[ -s "$PLAYER_MODEL" ]]; then
-    echo "Using checked-in GLB: $PLAYER_MODEL"
-elif [[ -s "$MODEL_ARCHIVE" ]]; then
-    TEMP_MODEL="$PLAYER_MODEL.tmp"
-    if xz -t "$MODEL_ARCHIVE" && xz -dc "$MODEL_ARCHIVE" > "$TEMP_MODEL" &&
-       [[ "$(od -An -t x1 -N4 "$TEMP_MODEL" | tr -d ' \n')" == "676c5446" ]]; then
-        mv "$TEMP_MODEL" "$PLAYER_MODEL"
-        echo "Expanded lossless model archive -> $PLAYER_MODEL"
-    else
-        rm -f "$TEMP_MODEL"
-        echo "::warning::Compressed GLB invalid; primitive vehicle fallback will be used"
-    fi
-else
-    echo "::warning::Starter GLB missing; primitive vehicle fallback will be used"
-fi
-
-echo "Asset staging complete. Audio sources are copied unchanged; MP3 music is streamed at runtime."
+echo "Asset staging complete."

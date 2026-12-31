@@ -6,7 +6,7 @@ This file records the source, license, and processing history for third-party as
 
 | Asset | Source | License | Notes |
 |---|---|---|---|
-| `app/src/main/assets/models/player_car.glb` | Kenney, Car Kit 3.1, `Models/GLB format/hatchback-sports.glb` | CC0 1.0 Universal | Selected hatchback-sports model. The source GLB is stored losslessly as `player_car.glb.xz` in Git and decompressed to the runtime path during staging. Geometry and model data are unchanged. |
+| `models/hatchback-sports.glb` | Kenney, Car Kit 3.1, `Models/GLB format/hatchback-sports.glb` | CC0 1.0 Universal | Extracted byte-for-byte from the root `kenney_car-kit.zip` during staging. This is the runtime player vehicle model. |
 | `loop_0.wav` through `loop_5.wav` | domasx2, [Racing Car Engine Sound Loops](https://opengameart.org/content/racing-car-engine-sound-loops) | CC0 | Six engine RPM layers. Source files are copied without trimming or re-encoding. |
 | `racing_game_menu_bpm165.mp3` | MintoDog, OpenGameArt.org | CC0 | Menu background music, streamed from MP3 at runtime. Copied unchanged. |
 | `darkness_road_climax_remake_bpm180.mp3` | MintoDog, OpenGameArt.org | CC0 | Drift/gameplay background music, streamed from MP3 at runtime. Copied unchanged. |
@@ -16,13 +16,13 @@ This file records the source, license, and processing history for third-party as
 
 ### Required audible-edge attribution
 
-“Car tire squeal skid loop” by audible-edge (Tom Haigh), from OpenGameArt.org:
+“Car tire squeal skid loop” by audible-edge (Tom Haigh), OpenGameArt.org:
 https://opengameart.org/content/car-tire-squeal-skid-loop
 
-Licensed under Creative Commons Attribution 3.0 (CC BY 3.0):
+License: Creative Commons Attribution 3.0 (CC-BY 3.0):
 https://creativecommons.org/licenses/by/3.0/
 
-The audio file is used without modification.
+The original `tires_squal_loop.wav` is used unchanged: no trimming, edits, or format conversion.
 
 ### Audio processing / modification log
 
@@ -33,7 +33,7 @@ The audio file is used without modification.
 | Menu and drift MP3s | Copied and streamed by the incremental MP3 decoder | None. No re-encoding or whole-track PCM predecode. |
 | Race jingle ZIP members | Selected named tracks extracted by the staging script | Extracted byte-for-byte; no trimming or re-encoding. |
 | Engine WAV loops | Copied into the engine-layer asset directory | None. |
-| Kenney GLB | Compressed with XZ for Git storage; decompressed during build | Lossless container compression only. The decompressed GLB bytes are identical to the source file. |
+| Kenney hatchback-sports GLB and `Textures/colormap.png` | Extracted from `kenney_car-kit.zip` by the build staging script | Both archive members are extracted unchanged; no model or texture conversion. |
 
 ## Third-party code and runtime dependencies
 
@@ -50,6 +50,8 @@ The audio file is used without modification.
 ## Asset staging
 
 - The checked-in Android asset tree contains the six CC0 engine loops, the two MintoDog music tracks, the audible-edge tire loop, and the Scribe SuperTuxKart SFX MP3 bank.
+- `kenney_car-kit.zip` is staged to `models/hatchback-sports.glb` and `models/Textures/colormap.png`; the staging script checks both files before the Android build.
+- `mobile-controls-1.0.zip` is extracted into `ui/mobile_controls/` and its member list is written to `ui/mobile_controls_manifest.txt`. See the archive's included license/readme files for its exact attribution terms.
 - `scripts/stage_assets.sh` extracts the named MintoDog race-event jingles from the checked-in ZIP.
 - The countdown cue remains silent because the archive does not contain a countdown-named MP3; no unrelated track is substituted.
 - `player_car.glb.xz` is decompressed to `app/src/main/assets/models/player_car.glb` before the Android build. This does not require a manual upload or extraction step.
