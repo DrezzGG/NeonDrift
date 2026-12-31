@@ -151,6 +151,7 @@ struct EngineState {
     std::size_t nextParticle = 0;
     float particleEmitTimer = 0.0f;
     std::array<SkidMark, kSkidMarkCount> skidMarks{};
+    std::vector<MarkVertex> markVertices;
     std::size_t nextSkidMark = 0;
     float skidEmitTimer = 0.0f;
     float frameDeltaSeconds = 0.0f;
@@ -710,8 +711,11 @@ void drawFrame(EglState& egl, RendererState& renderer,
     glDrawArrays(GL_TRIANGLES, 0,
                  static_cast<GLsizei>(renderer.proceduralVertexCount));
 
-    std::vector<MarkVertex> marks;
-    marks.reserve(kSkidMarkCount * 12 + 6);
+    std::vector<MarkVertex>& marks = engine.markVertices;
+    marks.clear();
+    if (marks.capacity() < kSkidMarkCount * 12 + 102) {
+        marks.reserve(kSkidMarkCount * 12 + 102);
+    }
     auto appendMarkQuad = [&marks](float x, float z, float yaw,
                                    float lateral, float alpha) {
         const float fx = std::sin(yaw);
@@ -738,11 +742,19 @@ void drawFrame(EglState& egl, RendererState& renderer,
         appendMarkQuad(mark.x, mark.z, mark.yaw, -0.38f, fade);
         appendMarkQuad(mark.x, mark.z, mark.yaw, 0.38f, fade);
     }
-    const MarkVertex shadowA{{vehicle.x - 0.8f, -0.125f, vehicle.z - 1.0f}, 0.15f};
-    const MarkVertex shadowB{{vehicle.x + 0.8f, -0.125f, vehicle.z - 1.0f}, 0.15f};
-    const MarkVertex shadowC{{vehicle.x + 0.8f, -0.125f, vehicle.z + 1.0f}, 0.15f};
-    const MarkVertex shadowD{{vehicle.x - 0.8f, -0.125f, vehicle.z + 1.0f}, 0.15f};
-    marks.insert(marks.end(), {shadowA, shadowB, shadowC, shadowA, shadowC, shadowD});
+    // 32-triangle radial fade makes a soft, cheap blob shadow under the car.
+    const MarkVertex shadowCenter{{vehicle.x, -0.125f, vehicle.z}, 0.16f};
+    for (int segment = 0; segment < 32; ++segment) {
+        const float a0 = (static_cast<float>(segment) / 32.0f) * 2.0f * kPi;
+        const float a1 = (static_cast<float>(segment + 1) / 32.0f) * 2.0f * kPi;
+        const MarkVertex outer0{{
+            vehicle.x + std::cos(a0) * 0.95f, -0.125f,
+            vehicle.z + std::sin(a0) * 1.45f}, 0.0f};
+        const MarkVertex outer1{{
+            vehicle.x + std::cos(a1) * 0.95f, -0.125f,
+            vehicle.z + std::sin(a1) * 1.45f}, 0.0f};
+        marks.insert(marks.end(), {shadowCenter, outer0, outer1});
+    }
     glUniform3f(renderer.markColorLocation, 0.20f, 0.24f, 0.28f);
     glBindBuffer(GL_ARRAY_BUFFER, renderer.skidMarkBuffer);
     glBufferData(GL_ARRAY_BUFFER,
