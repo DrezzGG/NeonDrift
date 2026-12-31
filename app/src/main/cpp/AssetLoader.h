@@ -1,6 +1,7 @@
 #pragma once
 
 #include <android/asset_manager.h>
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -34,6 +35,19 @@ struct ModelAsset {
     bool usingFallback = false;
 };
 
+struct AudioAssetMap {
+    std::array<std::string, 6> engineLayers = {
+        "audio/engine/loop_0.wav",
+        "audio/engine/loop_1.wav",
+        "audio/engine/loop_2.wav",
+        "audio/engine/loop_3.wav",
+        "audio/engine/loop_4.wav",
+        "audio/engine/loop_5.wav"
+    };
+    std::string tireSkidLoop = "audio/sfx/tires_squal_loop.wav";
+    std::string unassignedSfx = "audio/unclassified/sfx_kart_game.mp3";
+};
+
 struct AudioClip {
     int sampleRate = 0;
     int channels = 0;
@@ -52,6 +66,7 @@ struct AudioClip {
 void makeFallbackVehicle(ModelAsset& output);
 bool loadGlbModel(AAssetManager* assetManager, const char* assetPath, ModelAsset& output);
 
+bool loadAudioAssetMap(AAssetManager* assetManager, const char* assetPath, AudioAssetMap& output);
 bool loadAudioClip(AAssetManager* assetManager, const char* assetPath, AudioClip& output);
 bool loadWavClip(AAssetManager* assetManager, const char* assetPath, AudioClip& output);
 bool loadMp3Clip(AAssetManager* assetManager, const char* assetPath, AudioClip& output);
