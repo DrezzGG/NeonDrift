@@ -747,7 +747,7 @@ void loadMapSelection(EngineState& engine, AAssetManager* assets, int mapIndex) 
         addSceneObject(engine, assets, "citykit/commercial/building-a.glb",
                        -23.0f, 23.0f, 0.3f, 9.0f, true);
         addSceneObject(engine, assets, "citykit/commercial/building-f.glb",
-                       23.0f, 23.0f, -0.4f, 8.5f, true);
+                       -60.0f, 23.0f, -0.4f, 8.5f, true);
         addSceneObject(engine, assets, "citykit/commercial/building-skyscraper-a.glb",
                        -23.0f, -23.0f, 0.0f, 8.0f, true);
         addSceneObject(engine, assets, "citykit/industrial/building-b.glb",
@@ -757,18 +757,18 @@ void loadMapSelection(EngineState& engine, AAssetManager* assets, int mapIndex) 
         addSceneObject(engine, assets, "citykit/suburban/building-type-a.glb",
                        -42.0f, 23.0f, 0.0f, 8.0f, true);
         addSceneObject(engine, assets, "citykit/suburban/tree-small.glb",
-                       39.0f, 25.0f, 0.0f, 9.0f, true);
+                       62.0f, 60.0f, 0.0f, 9.0f, true);
         addSceneObject(engine, assets, "citykit/suburban/tree-large.glb",
-                       28.0f, 40.0f, 0.0f, 9.0f, true);
+                       -60.0f, -50.0f, 0.0f, 9.0f, true);
         addSceneObject(engine, assets, "citykit/suburban/fence.glb",
                        -43.0f, 13.0f, 0.0f, 16.0f, true);
         addSceneObject(engine, assets, "citykit/suburban/fence.glb",
                        -43.0f, 31.0f, 0.0f, 16.0f, true);
 
         addSceneObject(engine, assets, "citykit/roads/traffic-light-object-vertical.glb",
-                       -7.5f, 7.5f, 0.0f, 12.0f, true);
+                       -7.5f, 7.5f, 0.0f, 30.0f, true);
         addSceneObject(engine, assets, "citykit/roads/traffic-light-object-vertical.glb",
-                       7.5f, -7.5f, kPi, 12.0f, true);
+                       7.5f, -7.5f, kPi, 30.0f, true);
         addSceneObject(engine, assets, "citykit/roads/light-square.glb",
                        -8.0f, -8.0f, 0.0f, 12.0f, true);
         addSceneObject(engine, assets, "citykit/roads/light-square.glb",
@@ -779,12 +779,12 @@ void loadMapSelection(EngineState& engine, AAssetManager* assets, int mapIndex) 
             const float x = 32.0f + static_cast<float>(i % 3) * 9.0f;
             const float z = (i < 3) ? -12.0f : 12.0f;
             addSceneObject(engine, assets, "citykit/roads/construction-cone.glb",
-                           x, z, 0.0f, 2.2f, true);
+                           x, z, 0.0f, 12.0f, true);
         }
         addSceneObject(engine, assets, "citykit/roads/construction-barrier.glb",
-                       28.0f, -19.0f, 0.0f, 2.4f, true);
+                       24.0f, 47.0f, 0.0f, 10.0f, true);
         addSceneObject(engine, assets, "citykit/roads/construction-barrier.glb",
-                       55.0f, 19.0f, kPi * 0.5f, 2.4f, true);
+                       60.0f, 47.0f, 0.0f, 10.0f, true);
 
         engine.vehicle.x = 0.0f;
         engine.vehicle.z = -18.0f;
@@ -1462,11 +1462,11 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
             // Marked drift-parking stalls beside the City Kit roundabout.
             for (int bay = 0; bay <= 5; ++bay) {
                 const float x = 27.0f + static_cast<float>(bay) * 6.0f;
-                appendGuideQuad(x, 24.0f, x, 42.0f, 0.055f, 0.86f);
+                appendGuideQuad(x, 27.0f, x, 45.0f, 0.055f, 0.86f);
             }
-            appendGuideQuad(24.0f, 24.0f, 60.0f, 24.0f, 0.055f, 0.86f);
-            appendGuideQuad(24.0f, 42.0f, 60.0f, 42.0f, 0.055f, 0.86f);
-            appendGuideQuad(24.0f, 33.0f, 60.0f, 33.0f, 0.035f, 0.52f);
+            appendGuideQuad(24.0f, 27.0f, 60.0f, 27.0f, 0.055f, 0.86f);
+            appendGuideQuad(24.0f, 45.0f, 60.0f, 45.0f, 0.055f, 0.86f);
+            appendGuideQuad(24.0f, 36.0f, 60.0f, 36.0f, 0.035f, 0.52f);
         } else {
             constexpr float rail = tuning::kArenaHalfExtent;
             appendGuideQuad(-rail, -rail, rail, -rail, 0.10f, 0.72f);

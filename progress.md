@@ -197,3 +197,12 @@ Known asset substitution:
 - Coin rewards remain a separate local progression counter at one coin per 2,500 points; best drift score and coin balance persist in app preferences.
 - Ghost lap, circuit checkpoints, full mission variety, and garage customization remain open items for Stage 3B/Stage 4.
 - CI run #103 passed build, JNI export checks for arm64-v8a/armeabi-v7a, APK asset checks, and artifact upload. Device runtime testing remains outstanding.
+
+
+## Stage 2D — City Kit scale and drift-park clearance
+
+- [x] CI run #102 completed successfully for Stage 3A drive modes and local score progression.
+- [x] CI run #103 completed successfully on the model-aligned collision commit; Android APK build, both ABI JNI exports, and staged-asset checks all passed.
+- [x] Inspected the staged City Kit GLB bounds directly: road tiles are 1×1 units, roundabout tiles are 3×3, cones are approximately 0.075×0.094, and barriers approximately 0.135×0.26 before placement scale.
+- [x] Increased cone/barrier/traffic-light placement scale to useful scene dimensions, moved buildings and trees away from the drift-parking footprint, and shifted the parking-bay markings into a clear area.
+- [ ] In-game appearance, exact object placement, and handling still need physical-device validation.

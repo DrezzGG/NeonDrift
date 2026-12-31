@@ -136,3 +136,9 @@ The root assetpack ZIP contains four nested Kenney City Kit packs. A small subse
 - The Time Attack and Drift Score HUD both use a 5,000-point drift mission objective. The Time Attack result reports complete or missed when its timer expires.
 - Score and combo are computed from vehicle speed, yaw slip, lateral velocity, and skid activity. Best score and wallet coins are saved locally by the Android UI.
 - This is an initial scoring mission, not yet a checkpoint/lap system. Ghost replay and a variety of mission types remain future work.
+
+
+## City Kit prop dimensions and drift parking
+
+- The staged GLB accessors were inspected to choose placement scales. The road and crossroad tiles are normalized to 1×1 units; the roundabout tile is approximately 3×3. Small cone/barrier props therefore use substantially larger placement scales than the road tiles.
+- Building/tree placements are separated from the marked parking bays. Prop collision boxes continue to be calculated from each scaled/rotated GLB mesh, so their collision follows the visible assets.
