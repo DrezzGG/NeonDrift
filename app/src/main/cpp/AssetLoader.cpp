@@ -1,6 +1,9 @@
 #include "AssetLoader.h"
 #include "StbVorbisBridge.h"
+#include "DrMp3Bridge.h"
 #include <android/asset_manager.h>
+#include <algorithm>
+#include <cctype>
 #include <android/log.h>
 #include "third_party/cgltf.h"
 #include <cmath>
@@ -275,11 +278,215 @@ bool loadGlbModel(AAssetManager* manager, const char* path, ModelAsset& out) {
     return true;
 }
 
+namespace {
+constexpr std::uint64_t kMaxDecodedAudioSamples = 48'000u * 2u * 100u;
+
+std::uint16_t readU16(const std::vector<unsigned char>& bytes, std::size_t offset) {
+    return static_cast<std::uint16_t>(bytes[offset]) |
+           (static_cast<std::uint16_t>(bytes[offset + 1]) << 8);
+}
+
+std::uint32_t readU32(const std::vector<unsigned char>& bytes, std::size_t offset) {
+    return static_cast<std::uint32_t>(bytes[offset]) |
+           (static_cast<std::uint32_t>(bytes[offset + 1]) << 8) |
+           (static_cast<std::uint32_t>(bytes[offset + 2]) << 16) |
+           (static_cast<std::uint32_t>(bytes[offset + 3]) << 24);
+}
+
+bool hasFourCC(const std::vector<unsigned char>& bytes,
+               std::size_t offset, const char* tag) {
+    return offset + 4 <= bytes.size() &&
+           std::memcmp(bytes.data() + offset, tag, 4) == 0;
+}
+
+float decodePcmSample(const std::vector<unsigned char>& bytes,
+                      std::size_t offset, std::uint16_t format,
+                      std::uint16_t bitsPerSample) {
+    if (format == 3 && bitsPerSample == 32) {
+        float value = 0.0f;
+        std::memcpy(&value, bytes.data() + offset, sizeof(float));
+        return std::isfinite(value) ? std::max(-1.0f, std::min(1.0f, value)) : 0.0f;
+    }
+
+    switch (bitsPerSample) {
+        case 8:
+            return (static_cast<float>(bytes[offset]) - 128.0f) / 128.0f;
+        case 16: {
+            const auto raw = static_cast<std::int16_t>(readU16(bytes, offset));
+            return static_cast<float>(raw) / 32768.0f;
+        }
+        case 24: {
+            std::int32_t raw =
+                static_cast<std::int32_t>(bytes[offset]) |
+                (static_cast<std::int32_t>(bytes[offset + 1]) << 8) |
+                (static_cast<std::int32_t>(bytes[offset + 2]) << 16);
+            if ((raw & 0x00800000) != 0) {
+                raw |= static_cast<std::int32_t>(0xFF000000u);
+            }
+            return static_cast<float>(raw) / 8388608.0f;
+        }
+        case 32: {
+            const auto raw = static_cast<std::int32_t>(readU32(bytes, offset));
+            return static_cast<float>(
+                static_cast<double>(raw) / 2147483648.0);
+        }
+        default:
+            return 0.0f;
+    }
+}
+} // namespace
+
+bool loadWavClip(AAssetManager* manager, const char* path, AudioClip& out) {
+    out = AudioClip{};
+    std::vector<unsigned char> bytes;
+    if (!readAsset(manager, path, kMaxAudioBytes, bytes)) {
+        ASSET_LOGW("WAV audio unavailable: %s",
+                   path != nullptr ? path : "(null)");
+        return false;
+    }
+
+    if (!hasFourCC(bytes, 0, "RIFF") || !hasFourCC(bytes, 8, "WAVE")) {
+        ASSET_LOGW("Invalid WAV RIFF header: %s", path);
+        return false;
+    }
+
+    std::uint16_t format = 0;
+    std::uint16_t channels = 0;
+    std::uint16_t bitsPerSample = 0;
+    std::uint16_t blockAlign = 0;
+    std::uint32_t sampleRate = 0;
+    std::size_t dataOffset = 0;
+    std::size_t dataSize = 0;
+
+    std::size_t offset = 12;
+    while (offset + 8 <= bytes.size()) {
+        const std::uint32_t chunkSize = readU32(bytes, offset + 4);
+        const std::size_t payload = offset + 8;
+        if (chunkSize > bytes.size() - payload) {
+            ASSET_LOGW("WAV chunk exceeds file bounds: %s", path);
+            return false;
+        }
+
+        if (hasFourCC(bytes, offset, "fmt ")) {
+            if (chunkSize < 16) {
+                ASSET_LOGW("WAV fmt chunk is too short: %s", path);
+                return false;
+            }
+            format = readU16(bytes, payload);
+            channels = readU16(bytes, payload + 2);
+            sampleRate = readU32(bytes, payload + 4);
+            blockAlign = readU16(bytes, payload + 12);
+            bitsPerSample = readU16(bytes, payload + 14);
+
+            // WAVE_FORMAT_EXTENSIBLE: inspect the subtype's first DWORD.
+            if (format == 0xFFFEu && chunkSize >= 40) {
+                const std::uint32_t subFormat = readU32(bytes, payload + 24);
+                format = static_cast<std::uint16_t>(subFormat & 0xFFFFu);
+            }
+        } else if (hasFourCC(bytes, offset, "data")) {
+            dataOffset = payload;
+            dataSize = chunkSize;
+        }
+
+        offset = payload + chunkSize + (chunkSize & 1u);
+    }
+
+    const bool supportedFormat =
+        format == 1u || (format == 3u && bitsPerSample == 32u);
+    const bool supportedDepth =
+        bitsPerSample == 8u || bitsPerSample == 16u ||
+        bitsPerSample == 24u || bitsPerSample == 32u;
+
+    if (!supportedFormat || !supportedDepth ||
+        channels == 0 || channels > 2 ||
+        sampleRate < 8000 || sampleRate > 192000 ||
+        blockAlign == 0 || dataSize == 0 ||
+        dataOffset == 0 || dataOffset + dataSize > bytes.size()) {
+        ASSET_LOGW("Unsupported or invalid WAV stream: %s (format=%u, channels=%u, rate=%u, bits=%u)",
+                   path, format, channels, sampleRate, bitsPerSample);
+        return false;
+    }
+
+    const std::size_t bytesPerSample = (bitsPerSample + 7u) / 8u;
+    if (blockAlign < channels * bytesPerSample) {
+        ASSET_LOGW("Invalid WAV block alignment: %s", path);
+        return false;
+    }
+
+    const std::size_t frames = dataSize / blockAlign;
+    const std::uint64_t totalSamples =
+        static_cast<std::uint64_t>(frames) * channels;
+    if (frames == 0 || totalSamples > kMaxDecodedAudioSamples) {
+        ASSET_LOGW("WAV is empty or exceeds the decoded audio memory limit: %s", path);
+        return false;
+    }
+
+    out.pcm.resize(static_cast<std::size_t>(totalSamples));
+    for (std::size_t frame = 0; frame < frames; ++frame) {
+        const std::size_t frameOffset = dataOffset + frame * blockAlign;
+        for (std::size_t channel = 0; channel < channels; ++channel) {
+            const float value = decodePcmSample(
+                bytes, frameOffset + channel * bytesPerSample,
+                format, bitsPerSample);
+            out.pcm[frame * channels + channel] = value;
+        }
+    }
+
+    out.sampleRate = static_cast<int>(sampleRate);
+    out.channels = static_cast<int>(channels);
+    out.loadedFromFile = true;
+    ASSET_LOGI("Loaded WAV %s: %d Hz, %d ch, %u-bit, %zu frames",
+               path, out.sampleRate, out.channels, bitsPerSample, frames);
+    return true;
+}
+
+bool loadMp3Clip(AAssetManager* manager, const char* path, AudioClip& out) {
+    out = AudioClip{};
+    std::vector<unsigned char> bytes;
+    if (!readAsset(manager, path, kMaxAudioBytes, bytes)) {
+        ASSET_LOGW("MP3 audio unavailable: %s",
+                   path != nullptr ? path : "(null)");
+        return false;
+    }
+
+    int channels = 0;
+    int sampleRate = 0;
+    float* decoded = nullptr;
+    constexpr std::uint64_t kMaxFrames = kMaxDecodedAudioSamples / 2u;
+    const std::uint64_t frames = nd_dr_mp3_decode_memory(
+        bytes.data(), bytes.size(), kMaxFrames,
+        &channels, &sampleRate, &decoded);
+
+    if (frames == 0 || channels < 1 || channels > 2 ||
+        sampleRate < 8000 || sampleRate > 192000 || decoded == nullptr) {
+        if (decoded != nullptr) nd_dr_mp3_free(decoded);
+        ASSET_LOGW("MP3 decode failed or exceeded safety limits: %s", path);
+        return false;
+    }
+
+    const std::uint64_t totalSamples = frames * static_cast<std::uint64_t>(channels);
+    if (totalSamples > kMaxDecodedAudioSamples) {
+        nd_dr_mp3_free(decoded);
+        ASSET_LOGW("Decoded MP3 exceeds the audio memory limit: %s", path);
+        return false;
+    }
+
+    out.pcm.assign(decoded, decoded + totalSamples);
+    nd_dr_mp3_free(decoded);
+    out.sampleRate = sampleRate;
+    out.channels = channels;
+    out.loadedFromFile = true;
+    ASSET_LOGI("Loaded MP3 %s: %d Hz, %d ch, %llu frames",
+               path, sampleRate, channels,
+               static_cast<unsigned long long>(frames));
+    return true;
+}
+
 bool loadOggClip(AAssetManager* manager, const char* path, AudioClip& out) {
     out = AudioClip{};
     std::vector<unsigned char> bytes;
     if (!readAsset(manager, path, kMaxAudioBytes, bytes)) {
-        ASSET_LOGW("Audio disabled for missing asset: %s",
+        ASSET_LOGW("OGG audio unavailable: %s",
                    path != nullptr ? path : "(null)");
         return false;
     }
@@ -292,8 +499,11 @@ bool loadOggClip(AAssetManager* manager, const char* path, AudioClip& out) {
     int sampleRate = 0;
     short* decoded = nullptr;
     const int frames = nd_stb_vorbis_decode_memory(
-        bytes.data(), static_cast<int>(bytes.size()), &channels, &sampleRate, &decoded);
-    if (frames <= 0 || channels <= 0 || sampleRate <= 0 || decoded == nullptr) {
+        bytes.data(), static_cast<int>(bytes.size()),
+        &channels, &sampleRate, &decoded);
+
+    if (frames <= 0 || channels <= 0 || channels > 2 ||
+        sampleRate <= 0 || decoded == nullptr) {
         if (decoded != nullptr) nd_stb_vorbis_free(decoded);
         ASSET_LOGW("OGG decode failed; clip muted: %s", path);
         return false;
@@ -301,19 +511,49 @@ bool loadOggClip(AAssetManager* manager, const char* path, AudioClip& out) {
 
     const std::uint64_t total =
         static_cast<std::uint64_t>(frames) * static_cast<std::uint64_t>(channels);
-    constexpr std::uint64_t kMaxDecodedSamples = 48000u * 2u * 300u;
-    if (total > kMaxDecodedSamples) {
+    if (total > kMaxDecodedAudioSamples) {
         nd_stb_vorbis_free(decoded);
-        ASSET_LOGW("Decoded OGG exceeds five-minute stereo safety limit: %s", path);
+        ASSET_LOGW("Decoded OGG exceeds the audio memory limit: %s", path);
         return false;
     }
 
-    out.samples.assign(decoded, decoded + total);
+    out.pcm.resize(static_cast<std::size_t>(total));
+    for (std::uint64_t i = 0; i < total; ++i) {
+        out.pcm[static_cast<std::size_t>(i)] =
+            static_cast<float>(decoded[i]) / 32768.0f;
+    }
     nd_stb_vorbis_free(decoded);
+
     out.sampleRate = sampleRate;
     out.channels = channels;
     out.loadedFromFile = true;
-    ASSET_LOGI("Decoded OGG %s: %d Hz, %d channels, %d frames",
+    ASSET_LOGI("Loaded OGG %s: %d Hz, %d ch, %d frames",
                path, sampleRate, channels, frames);
     return true;
+}
+
+bool loadAudioClip(AAssetManager* manager, const char* path, AudioClip& out) {
+    out = AudioClip{};
+    if (path == nullptr) {
+        ASSET_LOGW("Audio path is null; leaving clip silent");
+        return false;
+    }
+
+    std::string extension(path);
+    const std::size_t dot = extension.find_last_of('.');
+    if (dot == std::string::npos) {
+        ASSET_LOGW("Audio asset has no extension: %s", path);
+        return false;
+    }
+
+    extension = extension.substr(dot);
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+    if (extension == ".wav") return loadWavClip(manager, path, out);
+    if (extension == ".mp3") return loadMp3Clip(manager, path, out);
+    if (extension == ".ogg") return loadOggClip(manager, path, out);
+
+    ASSET_LOGW("Unsupported audio extension for %s; clip left silent", path);
+    return false;
 }
