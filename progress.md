@@ -105,3 +105,9 @@ Asset inventory:
 - [ ] Runtime city composition, the three-map selector, and map-aware collision are the next Stage 2 steps.
 
 Selected assets are staged under app/src/main/assets/citykit/: commercial buildings, industrial building/container, road straight/crossroad/roundabout, cones, barriers, traffic light, street light, suburban building/trees/fence. The source archive stays at repository root and is not packaged into the APK.
+
+
+## Map asset staging cleanup — 2026-12-31
+
+- Rebuilt scripts/stage_assets.sh from the last clean baseline and consolidated City Kit staging into one deterministic block. This removes repeated nested-archive inventory/staging fragments that had accumulated in the prior script revision.
+- The script extracts only the selected commercial, industrial, roads, and suburban GLBs, their per-pack colormaps, and each supplied license notice. It also writes citykit_manifest.txt and map_pack_inventory.txt for CI artifacts.
