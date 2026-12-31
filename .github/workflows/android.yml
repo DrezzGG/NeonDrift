@@ -95,6 +95,7 @@ jobs:
               "tractor", "truck-flat", "truck", "van",
           ]
           required = [
+              "assets/low_poly_race_track.glb",
               "assets/models/hatchback-sports.glb",
               "assets/models/Textures/colormap.png",
               "assets/models/car_models_manifest.txt",
@@ -112,6 +113,9 @@ jobs:
               missing = [name for name in required if name not in names]
               if missing:
                   raise SystemExit("Missing APK assets: " + ", ".join(missing))
+              track_glb = archive.read("assets/low_poly_race_track.glb")
+              if len(track_glb) < 12 or track_glb[:4] != b"glTF":
+                  raise SystemExit("Packaged race map is not a valid GLB container")
               for name in required:
                   info = archive.getinfo(name)
                   if info.file_size == 0:
