@@ -215,3 +215,15 @@ Known asset substitution:
 - [x] Expose mission status from the main menu, pause screen, and in-game HUD without replacing drive modes or score rewards.
 - [ ] CI for this mission UI/state update is pending.
 - [ ] Circuit start/finish checkpoints, lap timer, and ghost replay remain outstanding; Time Attack is still a 60-second drift-score challenge.
+
+
+## Stage 5A — garage customization and performance upgrades
+
+- [x] Add a persistent garage panel from the main menu, pause menu, and in-game HUD.
+- [x] Add factory, electric-blue, crimson, violet, gold, and pearl-white paint choices while preserving original GLB texture detail with a shader tint.
+- [x] Add factory/silver/gold/cyan/gunmetal wheel tint styles using existing wheel model parts (no replacement rim models supplied).
+- [x] Add off/cyan/pink/amber/green underglow using a 48-segment ground decal rendered by the existing mark shader.
+- [x] Add three-level engine and grip upgrades that change physics acceleration/top speed and lateral grip.
+- [x] Persist garage selections, unlocks, upgrade levels, and coin balance in local preferences; purchases spend earned coins.
+- [ ] CI verification of this garage update is pending.
+- [ ] Visual calibration of paint masks, wheel part tagging, underglow height, and upgrade balance remains device-testing work.

@@ -57,6 +57,19 @@ public final class MainActivity extends GameActivity {
     private static final int MISSION_REWARD_COINS = 5;
     private static final int MISSION_MASK_ALL = 0x07;
     private static final int TIME_ATTACK_MILLIS = 60000;
+    private static final String[] PAINT_LABELS = {
+            "FACTORY", "ELECTRIC BLUE", "CRIMSON", "VIOLET", "GOLD", "PEARL WHITE"
+    };
+    private static final int[] PAINT_COSTS = {0, 4, 4, 5, 5, 5};
+    private static final String[] WHEEL_LABELS = {
+            "FACTORY", "SILVER", "GOLD", "CYAN", "GUNMETAL"
+    };
+    private static final int[] WHEEL_COSTS = {0, 3, 4, 4, 4};
+    private static final String[] NEON_LABELS = {
+            "OFF", "CYAN", "PINK", "AMBER", "GREEN"
+    };
+    private static final int[] NEON_COSTS = {0, 3, 4, 4, 4};
+    private static final int MAX_UPGRADE_LEVEL = 3;
 
     private boolean nativeLibraryLoaded;
     private boolean drivingStarted;
@@ -68,6 +81,14 @@ public final class MainActivity extends GameActivity {
     private int coinsAwardedThisRun;
     private int missionMask;
     private boolean missionRewardClaimed;
+    private int selectedPaintIndex;
+    private int selectedWheelIndex;
+    private int selectedNeonIndex;
+    private int paintUnlockMask = 1;
+    private int wheelUnlockMask = 1;
+    private int neonUnlockMask = 1;
+    private int engineUpgradeLevel;
+    private int gripUpgradeLevel;
     private FrameLayout menuOverlay;
     private FrameLayout modalOverlay;
     private TextView menuSelectedVehicle;
@@ -109,6 +130,8 @@ public final class MainActivity extends GameActivity {
     private static native void nativeSelectCar(int index);
     private static native void nativeSelectMap(int index);
     private static native void nativeSelectDriveMode(int index);
+    private static native void nativeSetVehicleCustomization(
+            int paint, int wheel, int neon, int engineUpgrade, int gripUpgrade);
     private static native int nativeGetDriftScore();
     private static native int nativeGetDriftCombo();
     private static native int nativeGetSpeedKph();
@@ -146,6 +169,19 @@ public final class MainActivity extends GameActivity {
             missionMask = getPreferences(MODE_PRIVATE).getInt("mission_mask", 0) & MISSION_MASK_ALL;
             missionRewardClaimed = getPreferences(MODE_PRIVATE)
                     .getBoolean("mission_reward_claimed", false);
+            selectedPaintIndex = getPreferences(MODE_PRIVATE).getInt("garage_paint", 0);
+            selectedWheelIndex = getPreferences(MODE_PRIVATE).getInt("garage_wheel", 0);
+            selectedNeonIndex = getPreferences(MODE_PRIVATE).getInt("garage_neon", 0);
+            paintUnlockMask = getPreferences(MODE_PRIVATE).getInt("garage_paint_unlocks", 1) | 1;
+            wheelUnlockMask = getPreferences(MODE_PRIVATE).getInt("garage_wheel_unlocks", 1) | 1;
+            neonUnlockMask = getPreferences(MODE_PRIVATE).getInt("garage_neon_unlocks", 1) | 1;
+            engineUpgradeLevel = getPreferences(MODE_PRIVATE).getInt("garage_engine_level", 0);
+            gripUpgradeLevel = getPreferences(MODE_PRIVATE).getInt("garage_grip_level", 0);
+            selectedPaintIndex = Math.max(0, Math.min(PAINT_LABELS.length - 1, selectedPaintIndex));
+            selectedWheelIndex = Math.max(0, Math.min(WHEEL_LABELS.length - 1, selectedWheelIndex));
+            selectedNeonIndex = Math.max(0, Math.min(NEON_LABELS.length - 1, selectedNeonIndex));
+            engineUpgradeLevel = Math.max(0, Math.min(MAX_UPGRADE_LEVEL, engineUpgradeLevel));
+            gripUpgradeLevel = Math.max(0, Math.min(MAX_UPGRADE_LEVEL, gripUpgradeLevel));
             musicSoundPercent = getPreferences(MODE_PRIVATE).getInt("music_volume", 72);
             gameSoundPercent = getPreferences(MODE_PRIVATE).getInt("game_volume", 88);
             fxaaEnabled = getPreferences(MODE_PRIVATE).getBoolean("fxaa_enabled", true);
@@ -158,6 +194,7 @@ public final class MainActivity extends GameActivity {
             nativeSetAudioVolumes(musicSoundPercent / 100.0f, gameSoundPercent / 100.0f);
             nativeSetGraphicsOptions(fxaaEnabled, msaaEnabled);
             nativeSetVisualOptions(shadowQuality, sgsrEnabled);
+            applyGarageCustomization();
         } catch (LinkageError error) {
             CrashDiagnostics.writeStage(this, "java: native library load or JNI setup failed");
             throw error;
@@ -504,6 +541,7 @@ public final class MainActivity extends GameActivity {
         if (panel == null) return;
         addPanelButton(panel, "RESUME", true, () -> closeModal(true));
         addPanelButton(panel, missionButtonLabel(), false, this::showMissionsPanel);
+        addPanelButton(panel, "GARAGE", false, this::showGaragePanel);
         addPanelButton(panel, "SETTINGS", false, this::showSettingsPanel);
         addPanelButton(panel, "CLOSE", false, () -> closeModal(true));
     }
@@ -541,6 +579,162 @@ public final class MainActivity extends GameActivity {
         reward.setPadding(0, dp(10), 0, dp(4));
         panel.addView(reward);
         addPanelButton(panel, "CLOSE", true, () -> closeModal(resumeAfterPanel));
+    }
+
+    private void showGaragePanel() {
+        final boolean resumeAfterPanel = drivingStarted && !uiPaused;
+        stopHudUpdates();
+        if (drivingStarted) {
+            uiPaused = true;
+            nativeSetPaused(true);
+        }
+        buildGaragePanel(resumeAfterPanel);
+    }
+
+    private void buildGaragePanel(boolean resumeAfterPanel) {
+        createModalOverlay("NEON GARAGE");
+        LinearLayout panel = modalPanel();
+        if (panel == null) return;
+        TextView wallet = new TextView(this);
+        wallet.setText("WALLET  •  " + coinBalance + " COINS");
+        wallet.setTextColor(Color.rgb(113, 215, 232));
+        wallet.setTextSize(12.0f);
+        wallet.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        wallet.setPadding(0, dp(10), 0, dp(6));
+        panel.addView(wallet);
+
+        addGarageSection(panel, "BODY PAINT  •  PRESERVE BASE TEXTURE");
+        addGarageChoice(panel, PAINT_LABELS, PAINT_COSTS, selectedPaintIndex,
+                paintUnlockMask, index -> selectGaragePaint(index, resumeAfterPanel));
+        addGarageSection(panel, "WHEEL FINISH");
+        addGarageChoice(panel, WHEEL_LABELS, WHEEL_COSTS, selectedWheelIndex,
+                wheelUnlockMask, index -> selectGarageWheel(index, resumeAfterPanel));
+        addGarageSection(panel, "UNDERGLOW");
+        addGarageChoice(panel, NEON_LABELS, NEON_COSTS, selectedNeonIndex,
+                neonUnlockMask, index -> selectGarageNeon(index, resumeAfterPanel));
+
+        addGarageSection(panel, "PERFORMANCE  •  MAX LEVEL 3");
+        addUpgradeChoice(panel, "ENGINE", engineUpgradeLevel, resumeAfterPanel, true);
+        addUpgradeChoice(panel, "GRIP", gripUpgradeLevel, resumeAfterPanel, false);
+        TextView note = new TextView(this);
+        note.setText("Paint and rim colours are applied over the supplied model textures. Engine and grip upgrades change vehicle handling.");
+        note.setTextColor(Color.rgb(142, 171, 190));
+        note.setTextSize(10.0f);
+        note.setPadding(0, dp(6), 0, dp(6));
+        panel.addView(note);
+        addPanelButton(panel, "CLOSE", true, () -> closeModal(resumeAfterPanel));
+    }
+
+    private interface GarageSelectionHandler { void onSelect(int index); }
+
+    private void addGarageSection(LinearLayout panel, String title) {
+        TextView label = new TextView(this);
+        label.setText(title);
+        label.setTextColor(Color.rgb(113, 215, 232));
+        label.setTextSize(11.0f);
+        label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(10);
+        panel.addView(label, params);
+    }
+
+    private void addGarageChoice(LinearLayout panel, String[] names, int[] costs,
+                                 int selected, int unlockMask, GarageSelectionHandler handler) {
+        for (int i = 0; i < names.length; ++i) {
+            final int index = i;
+            boolean unlocked = (unlockMask & (1 << i)) != 0;
+            String suffix = unlocked ? "  •  SELECT" : "  •  " + costs[i] + " COINS";
+            TextView choice = makeMenuButton(
+                    (i == selected ? "✓  " : "") + names[i] + suffix, i == selected);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
+            params.topMargin = dp(4);
+            panel.addView(choice, params);
+            choice.setOnClickListener(view -> handler.onSelect(index));
+        }
+    }
+
+    private void persistGarageState() {
+        getPreferences(MODE_PRIVATE).edit()
+                .putInt("coin_balance", coinBalance)
+                .putInt("garage_paint", selectedPaintIndex)
+                .putInt("garage_wheel", selectedWheelIndex)
+                .putInt("garage_neon", selectedNeonIndex)
+                .putInt("garage_paint_unlocks", paintUnlockMask)
+                .putInt("garage_wheel_unlocks", wheelUnlockMask)
+                .putInt("garage_neon_unlocks", neonUnlockMask)
+                .putInt("garage_engine_level", engineUpgradeLevel)
+                .putInt("garage_grip_level", gripUpgradeLevel)
+                .apply();
+    }
+
+    private void applyGarageCustomization() {
+        nativeSetVehicleCustomization(selectedPaintIndex, selectedWheelIndex,
+                selectedNeonIndex, engineUpgradeLevel, gripUpgradeLevel);
+    }
+
+    private void selectGaragePaint(int index, boolean resumeAfterPanel) {
+        if ((paintUnlockMask & (1 << index)) == 0) {
+            if (coinBalance < PAINT_COSTS[index]) return;
+            coinBalance -= PAINT_COSTS[index];
+            paintUnlockMask |= (1 << index);
+        }
+        selectedPaintIndex = index;
+        finishGarageSelection(resumeAfterPanel);
+    }
+
+    private void selectGarageWheel(int index, boolean resumeAfterPanel) {
+        if ((wheelUnlockMask & (1 << index)) == 0) {
+            if (coinBalance < WHEEL_COSTS[index]) return;
+            coinBalance -= WHEEL_COSTS[index];
+            wheelUnlockMask |= (1 << index);
+        }
+        selectedWheelIndex = index;
+        finishGarageSelection(resumeAfterPanel);
+    }
+
+    private void selectGarageNeon(int index, boolean resumeAfterPanel) {
+        if ((neonUnlockMask & (1 << index)) == 0) {
+            if (coinBalance < NEON_COSTS[index]) return;
+            coinBalance -= NEON_COSTS[index];
+            neonUnlockMask |= (1 << index);
+        }
+        selectedNeonIndex = index;
+        finishGarageSelection(resumeAfterPanel);
+    }
+
+    private void addUpgradeChoice(LinearLayout panel, String title, int level,
+                                  boolean resumeAfterPanel, boolean engine) {
+        int cost = level >= MAX_UPGRADE_LEVEL ? 0 : 6 + level * 4;
+        TextView choice = makeMenuButton(level >= MAX_UPGRADE_LEVEL
+                ? title + "  •  MAX"
+                : title + "  •  LV " + level + " → " + (level + 1) +
+                  "  •  " + cost + " COINS", false);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+        params.topMargin = dp(4);
+        panel.addView(choice, params);
+        choice.setOnClickListener(view -> {
+            if (level >= MAX_UPGRADE_LEVEL || coinBalance < cost) return;
+            coinBalance -= cost;
+            if (engine) engineUpgradeLevel++; else gripUpgradeLevel++;
+            finishGarageSelection(resumeAfterPanel);
+        });
+    }
+
+    private void finishGarageSelection(boolean resumeAfterPanel) {
+        persistGarageState();
+        applyGarageCustomization();
+        rebuildGaragePanel(resumeAfterPanel);
+    }
+
+    private void rebuildGaragePanel(boolean resumeAfterPanel) {
+        if (modalOverlay != null && modalOverlay.getParent() instanceof ViewGroup) {
+            ((ViewGroup) modalOverlay.getParent()).removeView(modalOverlay);
+        }
+        modalOverlay = null;
+        buildGaragePanel(resumeAfterPanel);
     }
 
     private void addMissionLine(LinearLayout panel, int bit, String title, String description) {
@@ -1009,6 +1203,13 @@ public final class MainActivity extends GameActivity {
         panel.addView(menuMissionStatus, missionLayout);
         menuMissionStatus.setOnClickListener(view -> showMissionsPanel());
 
+        TextView garageButton = makeMenuButton("NEON GARAGE  •  " + coinBalance + " COINS", false);
+        LinearLayout.LayoutParams garageLayout = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
+        garageLayout.topMargin = dp(5);
+        panel.addView(garageButton, garageLayout);
+        garageButton.setOnClickListener(view -> showGaragePanel());
+
         TextView start = makeMenuButton("MULAI BERKENDARA", true);
         LinearLayout.LayoutParams startLayout = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
@@ -1241,6 +1442,14 @@ public final class MainActivity extends GameActivity {
         missionLayout.setMargins(dp(14), dp(132), 0, 0);
         decor.addView(missionButton, missionLayout);
         missionButton.setOnClickListener(view -> showMissionsPanel());
+
+        TextView garageButton = makeMenuButton("GARAGE", false);
+        garageButton.setTextSize(10.0f);
+        FrameLayout.LayoutParams garageLayout = new FrameLayout.LayoutParams(
+                dp(112), dp(30), Gravity.TOP | Gravity.START);
+        garageLayout.setMargins(dp(14), dp(168), 0, 0);
+        decor.addView(garageButton, garageLayout);
+        garageButton.setOnClickListener(view -> showGaragePanel());
 
         hudStats = new TextView(this);
         hudStats.setTextColor(Color.rgb(180, 229, 243));

@@ -42,6 +42,11 @@ std::atomic<float> gReverse{0.0f};
 std::atomic<float> gSteering{0.0f};
 std::atomic<float> gHandbrake{0.0f};
 std::atomic<int> gSelectedCarIndex{5};
+std::atomic<int> gVehiclePaintIndex{0};
+std::atomic<int> gVehicleWheelIndex{0};
+std::atomic<int> gVehicleNeonIndex{0};
+std::atomic<int> gEngineUpgradeLevel{0};
+std::atomic<int> gGripUpgradeLevel{0};
 std::atomic<int> gSelectedMapIndex{1}; // 0=flat, 1=race circuit, 2=procedural city.
 std::atomic<int> gSelectedDriveMode{0}; // 0=free roam, 1=60-second time attack, 2=drift score.
 std::atomic<int> gHudDriftScore{0}, gHudDriftCombo{1}, gHudSpeedKph{0};
@@ -199,6 +204,10 @@ struct RendererState {
     GLint modelLocation = -1;
     GLint hasTextureLocation = -1;
     GLint tintLocation = -1;
+    GLint playerPaintLocation = -1;
+    GLint playerPaintMixLocation = -1;
+    GLint playerWheelLocation = -1;
+    GLint playerWheelMixLocation = -1;
     GLint samplerLocation = -1;
     GLint floorModeLocation = -1;
     GLuint sceneFramebuffer = 0, sceneColorTexture = 0, sceneDepthBuffer = 0;
@@ -982,6 +991,10 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
         uniform int uHasTexture;
         uniform int uFloorMode;
         uniform vec3 uTint;
+        uniform vec3 uPlayerPaintTint;
+        uniform float uPlayerPaintMix;
+        uniform vec3 uPlayerWheelTint;
+        uniform float uPlayerWheelMix;
         uniform vec3 uCameraPosition;
         uniform float uMetallic;
         uniform float uRoughness;
@@ -997,6 +1010,11 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
                 return;
             }
             vec3 sampled = uHasTexture == 1 ? texture(uTexture, vTexCoord).rgb : uTint;
+            float textureDetail = dot(sampled, vec3(0.2126, 0.7152, 0.0722));
+            vec3 painted = uPlayerPaintTint * (0.48 + 0.52 * textureDetail);
+            vec3 rimmed = uPlayerWheelTint * (0.58 + 0.42 * textureDetail);
+            sampled = mix(sampled, painted, clamp(uPlayerPaintMix, 0.0, 1.0));
+            sampled = mix(sampled, rimmed, clamp(uPlayerWheelMix, 0.0, 1.0));
             vec3 albedo = pow(max(sampled, vec3(0.001)), vec3(2.2));
             vec3 N = normalize(vNormal), V = normalize(uCameraPosition - vWorldPosition);
             vec3 L = normalize(vec3(-0.35, 0.85, 0.42)), H = normalize(V + L);
@@ -1053,6 +1071,14 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
     renderer.hasTextureLocation =
         glGetUniformLocation(renderer.program, "uHasTexture");
     renderer.tintLocation = glGetUniformLocation(renderer.program, "uTint");
+    renderer.playerPaintLocation =
+        glGetUniformLocation(renderer.program, "uPlayerPaintTint");
+    renderer.playerPaintMixLocation =
+        glGetUniformLocation(renderer.program, "uPlayerPaintMix");
+    renderer.playerWheelLocation =
+        glGetUniformLocation(renderer.program, "uPlayerWheelTint");
+    renderer.playerWheelMixLocation =
+        glGetUniformLocation(renderer.program, "uPlayerWheelMix");
     renderer.samplerLocation = glGetUniformLocation(renderer.program, "uTexture");
     renderer.floorModeLocation = glGetUniformLocation(renderer.program, "uFloorMode");
     renderer.cameraPositionLocation = glGetUniformLocation(renderer.program, "uCameraPosition");
@@ -1515,7 +1541,8 @@ void bindVertexLayout() {
 
 void drawModelGeometry(const ModelAsset& model, GLuint vertexBuffer,
                        GLuint indexBuffer, const float transform[16],
-                       const VehicleState& vehicle, RendererState& renderer) {
+                       const VehicleState& vehicle, RendererState& renderer,
+                       bool playerVehicle = false) {
     if(!vertexBuffer||!indexBuffer)return;
     glBindBuffer(GL_ARRAY_BUFFER,vertexBuffer);glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,indexBuffer);
     bindVertexLayout();
@@ -1530,6 +1557,40 @@ void drawModelGeometry(const ModelAsset& model, GLuint vertexBuffer,
         }else std::copy(part.nodeTransform,part.nodeTransform+16,partTransform);
         float modelTransform[16];mat4Multiply(transform,partTransform,modelTransform);
         glUniformMatrix4fv(renderer.modelLocation,1,GL_FALSE,modelTransform);
+        if (playerVehicle && part.isWheel) {
+            const int wheelStyle = std::clamp(
+                gVehicleWheelIndex.load(std::memory_order_relaxed), 0, 4);
+            static constexpr float wheelColors[5][3] = {
+                {1.0f, 1.0f, 1.0f}, {0.72f, 0.78f, 0.84f},
+                {0.78f, 0.49f, 0.12f}, {0.07f, 0.76f, 0.90f},
+                {0.16f, 0.19f, 0.24f}
+            };
+            glUniform1f(renderer.playerPaintMixLocation, 0.0f);
+            glUniform1f(renderer.playerWheelMixLocation,
+                         wheelStyle == 0 ? 0.0f : 0.48f);
+            glUniform3f(renderer.playerWheelLocation,
+                        wheelColors[wheelStyle][0],
+                        wheelColors[wheelStyle][1],
+                        wheelColors[wheelStyle][2]);
+        } else if (playerVehicle) {
+            const int paintStyle = std::clamp(
+                gVehiclePaintIndex.load(std::memory_order_relaxed), 0, 5);
+            static constexpr float paintColors[6][3] = {
+                {1.0f, 1.0f, 1.0f}, {0.08f, 0.36f, 0.88f},
+                {0.88f, 0.055f, 0.10f}, {0.48f, 0.12f, 0.86f},
+                {0.92f, 0.65f, 0.045f}, {0.82f, 0.88f, 0.95f}
+            };
+            glUniform1f(renderer.playerWheelMixLocation, 0.0f);
+            glUniform1f(renderer.playerPaintMixLocation,
+                         paintStyle == 0 ? 0.0f : 0.82f);
+            glUniform3f(renderer.playerPaintLocation,
+                        paintColors[paintStyle][0],
+                        paintColors[paintStyle][1],
+                        paintColors[paintStyle][2]);
+        } else {
+            glUniform1f(renderer.playerPaintMixLocation, 0.0f);
+            glUniform1f(renderer.playerWheelMixLocation, 0.0f);
+        }
         const std::uintptr_t offset=static_cast<std::uintptr_t>(part.firstIndex)*sizeof(std::uint32_t);
         glDrawElements(GL_TRIANGLES,static_cast<GLsizei>(part.indexCount),GL_UNSIGNED_INT,
                        reinterpret_cast<const void*>(offset));
@@ -1914,6 +1975,62 @@ void drawFrame(EglState& egl, RendererState& renderer,
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
 
+    // Lightweight projected underglow: a soft elliptical ground decal, not
+    // a fake point light. It follows the chassis heading and keeps the floor visible.
+    const int neonStyle = std::clamp(
+        gVehicleNeonIndex.load(std::memory_order_relaxed), 0, 4);
+    if (neonStyle > 0) {
+        static constexpr float neonColors[5][3] = {
+            {0.0f, 0.0f, 0.0f}, {0.04f, 0.78f, 1.0f},
+            {1.0f, 0.08f, 0.48f}, {1.0f, 0.36f, 0.045f},
+            {0.12f, 1.0f, 0.30f}
+        };
+        constexpr int segments = 48;
+        std::array<MarkVertex, segments * 3> glowVertices{};
+        const float glowY = engine.trackMapLoaded ? 0.094f : -0.115f;
+        const float forwardX = std::sin(vehicle.yaw);
+        const float forwardZ = std::cos(vehicle.yaw);
+        const float sideX = std::cos(vehicle.yaw);
+        const float sideZ = -std::sin(vehicle.yaw);
+        const MarkVertex center{{vehicle.x, glowY, vehicle.z}, 0.20f};
+        for (int i = 0; i < segments; ++i) {
+            const float a0 = (static_cast<float>(i) / segments) * 2.0f * kPi;
+            const float a1 = (static_cast<float>(i + 1) / segments) * 2.0f * kPi;
+            auto point = [&](float angle) {
+                const float lateral = std::cos(angle) * 0.82f;
+                const float longitudinal = std::sin(angle) * 1.52f;
+                return MarkVertex{{
+                    vehicle.x + sideX * lateral + forwardX * longitudinal,
+                    glowY,
+                    vehicle.z + sideZ * lateral + forwardZ * longitudinal
+                }, 0.0f};
+            };
+            glowVertices[static_cast<std::size_t>(i) * 3u] = center;
+            glowVertices[static_cast<std::size_t>(i) * 3u + 1u] = point(a0);
+            glowVertices[static_cast<std::size_t>(i) * 3u + 2u] = point(a1);
+        }
+        glUseProgram(renderer.markProgram);
+        glUniformMatrix4fv(renderer.markVpLocation, 1, GL_FALSE, viewProjection);
+        glUniform3f(renderer.markColorLocation,
+                    neonColors[neonStyle][0], neonColors[neonStyle][1],
+                    neonColors[neonStyle][2]);
+        glBindBuffer(GL_ARRAY_BUFFER, renderer.skidMarkBuffer);
+        glBufferData(GL_ARRAY_BUFFER,
+                     static_cast<GLsizeiptr>(glowVertices.size() * sizeof(MarkVertex)),
+                     glowVertices.data(), GL_STREAM_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(MarkVertex),
+                              reinterpret_cast<const void*>(offsetof(MarkVertex, position)));
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, sizeof(MarkVertex),
+                              reinterpret_cast<const void*>(offsetof(MarkVertex, alpha)));
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(glowVertices.size()));
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+    }
 
     glUseProgram(renderer.program);
     glUniformMatrix4fv(renderer.viewProjectionLocation,1,GL_FALSE,viewProjection);
@@ -1932,7 +2049,8 @@ void drawFrame(EglState& egl, RendererState& renderer,
     mat4RotationZ(vehicle.bodyRoll,roll);
     mat4Multiply(rotation,roll,bodyRotation);
     mat4Multiply(translation,bodyRotation,carTransform);
-    drawModelGeometry(car,renderer.vertexBuffer,renderer.indexBuffer,carTransform,vehicle,renderer);
+    drawModelGeometry(car,renderer.vertexBuffer,renderer.indexBuffer,
+                      carTransform,vehicle,renderer,true);
 
     // ES 3.1/3.2 compute path updates smoke on-GPU; ES 3.0 uploads CPU fallback.
     if (renderer.particleBuffer != 0 && renderer.particleDrawProgram != 0) {
@@ -2090,6 +2208,13 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
 
     const CarHandling& h = kCarHandling[static_cast<std::size_t>(
         std::clamp(engine.selectedCarIndex, 0, 24))];
+    const int engineLevel = std::clamp(
+        gEngineUpgradeLevel.load(std::memory_order_relaxed), 0, 3);
+    const int gripLevel = std::clamp(
+        gGripUpgradeLevel.load(std::memory_order_relaxed), 0, 3);
+    const float upgradedAcceleration = h.acceleration * (1.0f + 0.07f * engineLevel);
+    const float upgradedMaxSpeed = h.maxSpeed * (1.0f + 0.045f * engineLevel);
+    const float upgradedGrip = h.grip * (1.0f + 0.10f * gripLevel);
     const float oldForwardX = std::sin(car.yaw);
     const float oldForwardZ = std::cos(car.yaw);
     const float oldRightX = std::cos(car.yaw);
@@ -2104,7 +2229,7 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
     // Reverse first slows forward motion, then accelerates backwards.
     if (reverseInput > 0.001f) {
         const float acceleration = longitudinal > 0.35f
-            ? h.braking : h.acceleration * 0.58f;
+            ? h.braking : upgradedAcceleration * 0.58f;
         if (longitudinal > 0.35f) {
             longitudinal = std::max(0.0f, longitudinal - acceleration * reverseInput * dt);
         } else {
@@ -2113,8 +2238,8 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
         car.velocityX = oldForwardX * longitudinal + oldRightX * lateral;
         car.velocityZ = oldForwardZ * longitudinal + oldRightZ * lateral;
     } else if (throttle > 0.001f) {
-        car.velocityX += oldForwardX * throttle * h.acceleration * dt;
-        car.velocityZ += oldForwardZ * throttle * h.acceleration * dt;
+        car.velocityX += oldForwardX * throttle * upgradedAcceleration * dt;
+        car.velocityZ += oldForwardZ * throttle * upgradedAcceleration * dt;
     }
 
     float velocityMagnitude = std::sqrt(
@@ -2144,9 +2269,9 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
     const float bodySpeed = car.velocityX * forwardX + car.velocityZ * forwardZ;
     float lateralSpeed = car.velocityX * rightX + car.velocityZ * rightZ;
     const float lateralGrip = std::max(
-        0.16f, h.grip * (handbrake > 0.5f ? 0.34f : 1.0f));
+        0.16f, upgradedGrip * (handbrake > 0.5f ? 0.34f : 1.0f));
     lateralSpeed *= std::exp(-lateralGrip * 2.8f * dt);
-    car.speed = std::clamp(bodySpeed, -h.maxSpeed * 0.42f, h.maxSpeed);
+    car.speed = std::clamp(bodySpeed, -upgradedMaxSpeed * 0.42f, upgradedMaxSpeed);
     car.velocityX = forwardX * car.speed + rightX * lateralSpeed;
     car.velocityZ = forwardZ * car.speed + rightZ * lateralSpeed;
     const float velocityHeading = std::atan2(car.velocityX, car.velocityZ) -
@@ -2909,6 +3034,22 @@ Java_com_drezz_neondrift_MainActivity_nativeSetVisualOptions(
                          std::memory_order_relaxed);
     gSgsrEnabled.store(sgsrEnabled == JNI_TRUE, std::memory_order_relaxed);
 }
+extern "C" JNIEXPORT void JNICALL
+Java_com_drezz_neondrift_MainActivity_nativeSetVehicleCustomization(
+    JNIEnv*, jclass, jint paintIndex, jint wheelIndex, jint neonIndex,
+    jint engineLevel, jint gripLevel) {
+    gVehiclePaintIndex.store(std::clamp(static_cast<int>(paintIndex), 0, 5),
+                             std::memory_order_relaxed);
+    gVehicleWheelIndex.store(std::clamp(static_cast<int>(wheelIndex), 0, 4),
+                             std::memory_order_relaxed);
+    gVehicleNeonIndex.store(std::clamp(static_cast<int>(neonIndex), 0, 4),
+                            std::memory_order_relaxed);
+    gEngineUpgradeLevel.store(std::clamp(static_cast<int>(engineLevel), 0, 3),
+                              std::memory_order_relaxed);
+    gGripUpgradeLevel.store(std::clamp(static_cast<int>(gripLevel), 0, 3),
+                            std::memory_order_relaxed);
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_drezz_neondrift_MainActivity_nativeSetCameraOffset(JNIEnv*,jclass,jfloat x,jfloat z){
     gCameraOffsetX.store(std::max(-10.0f,std::min(10.0f,x)),std::memory_order_relaxed);

@@ -149,3 +149,12 @@ The root assetpack ZIP contains four nested Kenney City Kit packs. A small subse
 - The menu, pause screen, and in-game HUD expose three locally saved missions: earn 5,000 drift points in a run, reach combo x5, and reach 80 km/h.
 - Mission completion bits persist in Android app preferences. Completing all three awards a one-time 5-coin bonus; normal score-earned coin progression remains separate.
 - These tasks are score/handling challenges, not race checkpoints. Circuit start/finish timing and ghost-lap replay remain unimplemented.
+
+
+## Garage customization and handling progression
+
+- Body paint uses a tint mixed over the original vehicle texture using its luminance, preserving texture details rather than replacing the supplied texture.
+- Wheel appearance is tinted on existing model parts identified by the GLB wheel nodes; no replacement wheel models were available in the supplied vehicle pack.
+- Underglow is a low-cost 48-segment projected ellipse drawn on the ground with the existing mark shader. It is a visual decal, not scene lighting.
+- Engine and grip upgrades are capped at level 3 and change acceleration/top speed and lateral grip respectively.
+- Paint, wheel finish, underglow unlocks, upgrade levels, and coin purchases persist locally. Garage purchases require earned in-game coins.
