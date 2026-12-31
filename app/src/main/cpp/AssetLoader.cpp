@@ -680,12 +680,31 @@ bool loadAudioAssetMap(
         }
     }
 
+    const auto applyMappedPath = [&](const char* key, std::string& target) {
+        std::string relativePath;
+        if (readJsonStringValue(json, key, 0, relativePath)) {
+            if (isSafeRelativeAssetPath(relativePath)) {
+                target = runtimeBase + relativePath;
+            } else {
+                ASSET_LOGW("Unsafe audio path ignored for key %s", key);
+            }
+        }
+    };
+    applyMappedPath("menu_music", output.menuMusic);
+    applyMappedPath("drift_music", output.driftMusic);
+    applyMappedPath("race_start", output.raceEvents[0]);
+    applyMappedPath("race_countdown", output.raceEvents[1]);
+    applyMappedPath("race_final_lap", output.raceEvents[2]);
+    applyMappedPath("race_finish", output.raceEvents[3]);
+
     ASSET_LOGI("Audio map loaded from %s", assetPath);
     for (std::size_t i = 0; i < output.engineLayers.size(); ++i) {
         ASSET_LOGI("Engine layer %zu -> %s", i, output.engineLayers[i].c_str());
     }
     ASSET_LOGI("Tire skid loop -> %s", output.tireSkidLoop.c_str());
     ASSET_LOGI("Unassigned SFX -> %s", output.unassignedSfx.c_str());
+    ASSET_LOGI("Menu music -> %s", output.menuMusic.c_str());
+    ASSET_LOGI("Drift music -> %s", output.driftMusic.c_str());
     return true;
 }
 

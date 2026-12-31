@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - assets
+      - audio
       - "stage-1/**"
   pull_request:
   workflow_dispatch:
@@ -39,10 +40,12 @@ jobs:
       - name: Build debug APKs
         run: gradle --no-daemon :app:assembleDebug
 
-      - name: Upload APKs
+      - name: Upload APKs and staged audio manifest
         uses: actions/upload-artifact@v4
         with:
-          name: NeonDrift-stage1-debug-apks
-          path: app/build/outputs/apk/debug/*.apk
+          name: NeonDrift-audio-debug-apks
+          path: |
+            app/build/outputs/apk/debug/*.apk
+            app/src/main/assets/audio/race_events/manifest.txt
           if-no-files-found: error
           retention-days: 14

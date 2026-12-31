@@ -19,6 +19,7 @@ add_library(neondrift SHARED
     main.cpp
     AssetLoader.cpp
     AudioEngine.cpp
+    StreamingMp3.cpp
     cgltf_impl.c
     StbVorbisBridge.c
     DrMp3Bridge.c

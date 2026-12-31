@@ -8,6 +8,7 @@
 #include "game-activity/native_app_glue/android_native_app_glue.h"
 #include "AssetLoader.h"
 #include "AudioEngine.h"
+#include "StreamingMp3.h"
 
 #include <array>
 #include <chrono>
@@ -32,6 +33,9 @@ struct EngineState {
     std::array<AudioClip, 6> engineLayers;
     AudioClip tireSkid;
     AudioEngine audio;
+    StreamingMp3 menuMusic;
+    StreamingMp3 driftMusic;
+    std::array<StreamingMp3, 4> raceCues;
 };
 
 void destroyEgl(EglState& state) {
@@ -205,47 +209,59 @@ extern "C" void android_main(android_app* app) {
 
     std::array<const AudioClip*, 6> engineClipPointers{};
     int loadedEngineLayers = 0;
-
     for (std::size_t i = 0; i < engine.engineLayers.size(); ++i) {
-        if (loadAudioClip(assets, audioMap.engineLayers[i].c_str(), engine.engineLayers[i])) {
+        if (loadAudioClip(assets, audioMap.engineLayers[i].c_str(),
+                          engine.engineLayers[i])) {
             engineClipPointers[i] = &engine.engineLayers[i];
             ++loadedEngineLayers;
         }
     }
 
-    const bool skidLoaded = loadAudioClip(
-        assets, audioMap.tireSkidLoop.c_str(), engine.tireSkid);
+    const bool skidLoaded = !audioMap.tireSkidLoop.empty() &&
+        loadAudioClip(assets, audioMap.tireSkidLoop.c_str(), engine.tireSkid);
     engine.audio.setEngineLayers(engineClipPointers);
     engine.audio.setSkidClip(skidLoaded ? &engine.tireSkid : nullptr);
 
-    // Vehicle physics will drive this normalized value in the drift stage.
-    // For the bootstrap APK, start with the lowest RPM layer when available.
+    // MP3 music is decoded by background workers into bounded PCM ring buffers.
+    // The realtime Oboe callback only consumes ready samples; it never performs
+    // file I/O or decodes a whole music track into memory.
+    const bool menuMusicStarted =
+        engine.menuMusic.start(assets, audioMap.menuMusic.c_str(), true);
+    const bool driftMusicStarted =
+        engine.driftMusic.start(assets, audioMap.driftMusic.c_str(), true);
+
+    std::array<StreamingMp3*, 4> raceCuePointers{};
+    int raceCuesStarted = 0;
+    for (std::size_t i = 0; i < engine.raceCues.size(); ++i) {
+        if (!audioMap.raceEvents[i].empty() &&
+            engine.raceCues[i].start(assets, audioMap.raceEvents[i].c_str(), false)) {
+            raceCuePointers[i] = &engine.raceCues[i];
+            ++raceCuesStarted;
+        }
+    }
+
+    engine.audio.setMusicStreams(&engine.menuMusic, &engine.driftMusic);
+    engine.audio.setRaceCueStreams(raceCuePointers);
+    engine.audio.setMusicVolume(0.72f);
+    engine.audio.setSfxVolume(0.88f);
+    engine.audio.setMusicScene(AudioMusicScene::Menu);
+
+    // Vehicle physics and race-state transitions will drive these values from
+    // the gameplay layer. AudioEngine exposes the scene and race-cue hooks.
     engine.audio.setEngineSpeed(0.0f);
     engine.audio.setSkidAmount(0.0f);
     engine.audio.setPaused(true);
     const bool audioOutputStarted = engine.audio.start();
 
-    // The long Kart Game MP3 is packaged for easy remapping, but stays silent
-    // until its audible content is identified and assigned to a specific event.
-    AAsset* unassignedSfx = assets != nullptr
-        ? AAssetManager_open(
-              assets, audioMap.unassignedSfx.c_str(), AASSET_MODE_BUFFER)
-        : nullptr;
-    if (unassignedSfx != nullptr) {
-        const off_t sfxBytes = AAsset_getLength(unassignedSfx);
-        LOGI("Unassigned Kart SFX MP3 is packaged (%lld bytes); not auto-played",
-             static_cast<long long>(sfxBytes));
-        AAsset_close(unassignedSfx);
-    } else {
-        LOGI("Unassigned Kart SFX MP3 not present; its mapping remains optional");
-    }
-
-    LOGI("Asset startup: model=%s, vertices=%zu, parts=%zu, engine_layers=%d/6, skid=%s, oboe=%s",
+    LOGI("Asset startup: model=%s, vertices=%zu, parts=%zu, engine_layers=%d/6, skid=%s, menu_music=%s, drift_music=%s, race_cues=%d/4, oboe=%s",
          modelLoaded ? "GLB" : "primitive fallback",
          engine.playerCar.vertices.size(),
          engine.playerCar.parts.size(),
          loadedEngineLayers,
-         skidLoaded ? "ready" : "silent",
+         skidLoaded ? "ready" : "silent fallback",
+         menuMusicStarted ? "streaming" : "silent fallback",
+         driftMusicStarted ? "streaming" : "silent fallback",
+         raceCuesStarted,
          audioOutputStarted ? "started" : "silent fallback");
 
     while (app->destroyRequested == 0) {
@@ -291,6 +307,9 @@ extern "C" void android_main(android_app* app) {
     }
 
     engine.audio.stop();
+    engine.menuMusic.stop();
+    engine.driftMusic.stop();
+    for (auto& cue : engine.raceCues) cue.stop();
     destroyEgl(engine.egl);
     app->userData = nullptr;
     LOGI("NeonDrift native loop stopped");
