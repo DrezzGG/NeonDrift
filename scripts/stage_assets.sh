@@ -25,23 +25,21 @@ copy_optional() {
     fi
 }
 
-# CC0 engine loops by domasx2.
+# CC0 engine loops and CC BY 3.0 tire skid loop.
 for index in 0 1 2 3 4 5; do
     copy_optional "loop_${index}.wav" "$AUDIO_DIR/engine/loop_${index}.wav"
 done
-
-# CC BY 3.0 tire skid audio. Keep the original WAV bytes unchanged.
 copy_optional "tires_squal_loop.wav" "$AUDIO_DIR/sfx/tires_squal_loop.wav"
 
-# Scribe's CC0 SuperTuxKart collection remains a source bank, not a one-shot.
-# Do not auto-play it until individual effect boundaries and identities are verified.
+# Scribe's CC0 SuperTuxKart collection remains a non-autoplay source bank.
+# It is not a single game sound; only map clips after their boundaries are identified.
 copy_optional "sfx kart game.mp3" "$AUDIO_DIR/sfxbank/sfx_kart_game.mp3"
 
-# CC0 menu and drift tracks by MintoDog.
+# CC0 MintoDog menu and drift tracks.
 copy_optional "racing_game_menu_bpm165.mp3" "$AUDIO_DIR/music/racing_game_menu_bpm165.mp3"
 copy_optional "darkness_road_climax_remake_bpm180.mp3" "$AUDIO_DIR/music/darkness_road_climax_remake_bpm180.mp3"
 
-# Kenney Car Kit: stage the requested GLB and colormap by archive member path.
+# Kenney Car Kit: stage the requested GLB and its colormap without conversion.
 KENNEY_ZIP="$ROOT/kenney_car-kit.zip"
 if [[ -f "$KENNEY_ZIP" ]]; then
     unzip -tq "$KENNEY_ZIP"
@@ -49,7 +47,7 @@ if [[ -f "$KENNEY_ZIP" ]]; then
     MODEL_ENTRY="$(printf '%s\n' "$KENNEY_ENTRIES" | grep -iE '(^|/)Models/GLB format/hatchback-sports\.glb$' | head -n 1 || true)"
     TEXTURE_ENTRY="$(printf '%s\n' "$KENNEY_ENTRIES" | grep -iE '(^|/)Textures/colormap\.png$' | head -n 1 || true)"
     if [[ -z "$MODEL_ENTRY" || -z "$TEXTURE_ENTRY" ]]; then
-        echo "::error::kenney_car-kit.zip is missing Models/GLB format/hatchback-sports.glb or Textures/colormap.png"
+        echo "::error::kenney_car-kit.zip is missing hatchback-sports.glb or Textures/colormap.png"
         exit 1
     fi
     mkdir -p "$MODEL_DIR/Textures"
@@ -63,27 +61,23 @@ if [[ -f "$KENNEY_ZIP" ]]; then
         printf 'texture_entry=%s\n' "$TEXTURE_ENTRY"
         printf 'texture_output=models/Textures/colormap.png\n'
     } | tee "$MODEL_DIR/source_manifest.txt"
-    echo "Kenney hatchback-sports GLB and colormap staged unchanged."
     python3 - "$MODEL_DIR/hatchback-sports.glb" <<'PY'
 import json, struct, sys
-path = sys.argv[1]
-with open(path, "rb") as f:
-    data = f.read()
+data = open(sys.argv[1], "rb").read()
 if len(data) < 20 or data[:4] != b"glTF":
     raise SystemExit("Invalid GLB header")
-length, chunk_type = struct.unpack_from("<II", data, 12)
-if chunk_type != 0x4E4F534A or 20 + length > len(data):
+chunk_len, chunk_type = struct.unpack_from("<II", data, 12)
+if chunk_type != 0x4E4F534A or 20 + chunk_len > len(data):
     raise SystemExit("GLB JSON chunk missing or invalid")
-doc = json.loads(data[20:20+length].decode("utf-8"))
+doc = json.loads(data[20:20+chunk_len].decode("utf-8"))
 for image in doc.get("images", []):
-    print("GLB image:", image.get("uri", "(embedded)"), image.get("mimeType", ""))
+    print("GLB image URI:", image.get("uri", "(embedded)"))
 for mesh in doc.get("meshes", []):
     for primitive in mesh.get("primitives", []):
-        print("GLB primitive attributes:", ",".join(primitive.get("attributes", {}).keys()),
-              "material:", primitive.get("material", "(default)"))
+        print("GLB primitive attributes:", ",".join(primitive.get("attributes", {}).keys()))
 PY
 else
-    echo "::warning::kenney_car-kit.zip missing; using legacy player model fallback if present."
+    echo "::warning::kenney_car-kit.zip missing; legacy player model fallback may be used."
     PLAYER_MODEL="$MODEL_DIR/player_car.glb"
     MODEL_ARCHIVE="$MODEL_DIR/player_car.glb.xz"
     if [[ ! -s "$PLAYER_MODEL" && -s "$MODEL_ARCHIVE" ]]; then
@@ -97,7 +91,7 @@ else
     fi
 fi
 
-# Preserve the complete provided touch-control pack in Android assets.
+# Extract the complete Kenney Mobile Controls pack; keep its license file intact.
 CONTROLS_ZIP="$ROOT/mobile-controls-1.0.zip"
 CONTROLS_DIR="$UI_DIR/mobile_controls"
 CONTROLS_MANIFEST="$UI_DIR/mobile_controls_manifest.txt"
@@ -108,21 +102,18 @@ if [[ -f "$CONTROLS_ZIP" ]]; then
     unzip -oq "$CONTROLS_ZIP" -d "$CONTROLS_DIR"
     find "$CONTROLS_DIR" -type f -printf '%P\n' | sort > "$CONTROLS_MANIFEST"
     echo "Mobile controls staged: $(wc -l < "$CONTROLS_MANIFEST") files"
-    echo "--- Mobile-control image assets (first 120) ---"
-    grep -Ei '\\.(png|webp|jpe?g)
-    while IFS= read -r doc; do
-        case "${doc,,}" in
-            *.txt|*.md|*license*|*readme*)
-                echo "--- mobile-controls metadata: $doc ---"
-                sed -n '1,120p' "$CONTROLS_DIR/$doc" || true
-                ;;
-        esac
-    done < "$CONTROLS_MANIFEST"
+    echo "--- Mobile-control images (first 120) ---"
+    grep -Ei '\.(png|webp|jpe?g)$' "$CONTROLS_MANIFEST" | head -n 120 || true
+    if [[ -f "$CONTROLS_DIR/License.txt" ]]; then
+        echo "--- Mobile Controls license ---"
+        sed -n '1,80p' "$CONTROLS_DIR/License.txt"
+    fi
 else
     echo "::warning::mobile-controls-1.0.zip not found; touch controls will use drawn fallback buttons."
+    : > "$CONTROLS_MANIFEST"
 fi
 
-# Extract the named race-event cues by original archive filename.
+# Extract the actual named race cues without editing their audio data.
 RACE_ZIP="$ROOT/mp3_racing_game_finish_jingle.zip"
 RACE_MANIFEST="$AUDIO_DIR/race_events/manifest.txt"
 : > "$RACE_MANIFEST"
@@ -138,72 +129,14 @@ if [[ -f "$RACE_ZIP" ]]; then
             base="${entry##*/}"
             lower="${base,,}"
             used=0
-            for item in "${USED_ENTRIES[@]}"; do [[ "$item" == "$entry" ]] && used=1; done
+            for item in "${USED_ENTRIES[@]}"; do
+                [[ "$item" == "$entry" ]] && used=1
+            done
             [[ "$used" -eq 0 ]] || continue
-            if [[ "$lower" =~ $pattern ]]; then printf '%s' "$entry"; return 0; fi
-        done <<< "$ZIP_ENTRIES"
-        return 1
-    }
-    stage_race_cue() {
-        local cue="$1"
-        local pattern="$2"
-        local destination="$AUDIO_DIR/race_events/$cue.mp3"
-        local selected
-        selected="$(choose_entry "$pattern" || true)"
-        if [[ -n "$selected" ]]; then
-            unzip -p "$RACE_ZIP" "$selected" > "$destination"
-            USED_ENTRIES+=("$selected")
-            printf '%s <- %s\n' "$cue" "$selected" | tee -a "$RACE_MANIFEST"
-        else
-            rm -f "$destination"
-            printf '%s <- NOT FOUND (silent fallback)\n' "$cue" | tee -a "$RACE_MANIFEST"
-        fi
-    }
-    stage_race_cue "course_intro" "course.intro"
-    stage_race_cue "start" "start.grid"
-    stage_race_cue "countdown" "countdown"
-    stage_race_cue "final_lap" "final.lap"
-    stage_race_cue "finish" "race.finish.best"
-    stage_race_cue "finish_good" "race.finish.good"
-    stage_race_cue "finish_bad" "race.finish.bad"
-else
-    echo "::warning::Race jingle ZIP not found; race-event cues stay silent"
-    printf 'Race event archive missing; all cues silent.\n' > "$RACE_MANIFEST"
-fi
-
-echo "Asset staging complete."
- "$CONTROLS_MANIFEST" | head -n 120 || true
-    while IFS= read -r doc; do
-        case "${doc,,}" in
-            *.txt|*.md|*license*|*readme*)
-                echo "--- mobile-controls metadata: $doc ---"
-                sed -n '1,120p' "$CONTROLS_DIR/$doc" || true
-                ;;
-        esac
-    done < "$CONTROLS_MANIFEST"
-else
-    echo "::warning::mobile-controls-1.0.zip not found; touch controls will use drawn fallback buttons."
-fi
-
-# Extract the named race-event cues by original archive filename.
-RACE_ZIP="$ROOT/mp3_racing_game_finish_jingle.zip"
-RACE_MANIFEST="$AUDIO_DIR/race_events/manifest.txt"
-: > "$RACE_MANIFEST"
-if [[ -f "$RACE_ZIP" ]]; then
-    ZIP_ENTRIES="$(unzip -Z1 "$RACE_ZIP")"
-    declare -a USED_ENTRIES=()
-    choose_entry() {
-        local pattern="$1"
-        local entry base lower used
-        while IFS= read -r entry; do
-            [[ "${entry,,}" == *.mp3 ]] || continue
-            [[ "$entry" != /* && "/$entry/" != *"/../"* ]] || continue
-            base="${entry##*/}"
-            lower="${base,,}"
-            used=0
-            for item in "${USED_ENTRIES[@]}"; do [[ "$item" == "$entry" ]] && used=1; done
-            [[ "$used" -eq 0 ]] || continue
-            if [[ "$lower" =~ $pattern ]]; then printf '%s' "$entry"; return 0; fi
+            if [[ "$lower" =~ $pattern ]]; then
+                printf '%s' "$entry"
+                return 0
+            fi
         done <<< "$ZIP_ENTRIES"
         return 1
     }
