@@ -18,8 +18,10 @@ set(CMAKE_SHARED_LINKER_FLAGS
 add_library(neondrift SHARED
     main.cpp
     AssetLoader.cpp
+    AudioEngine.cpp
     cgltf_impl.c
     StbVorbisBridge.c
+    DrMp3Bridge.c
 )
 
 target_include_directories(neondrift PRIVATE
