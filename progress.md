@@ -165,3 +165,12 @@ Known asset substitution:
 
 ### C++ raw-string delimiter length correction
 - Shortened the new particle shader delimiters to `ND_PV` and `ND_PF`; C++ raw-string delimiters are limited to 16 characters. The compute shader keeps the valid `ND_COMPUTE` delimiter.
+
+
+## Stage 3A — drive modes, score loop, and saved rewards
+
+- [x] Add Free Roam, a 60-second Time Attack drift challenge, and endless Drift Score mode, with persistent main-menu selection and an in-game MODE selector.
+- [x] Add drift scoring from speed, slip quality, tire feedback, and combo multiplier; combo builds during maintained drift and decays after a grace window.
+- [x] Add live speed/score/combo/time HUD, 2,500-point challenge target, locally saved best drift score, and saved coin balance with one coin per 2,500 earned points per run.
+- [ ] Circuit start/finish checkpoints, lap timing, and ghost-lap replay remain Stage 3 follow-up work; the current Time Attack is a 60-second score challenge, not a full lap trial.
+- [ ] Garage custom paint/rims/neon, handling upgrades, and multi-step missions remain outstanding.

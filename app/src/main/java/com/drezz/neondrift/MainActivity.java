@@ -10,6 +10,8 @@ import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.content.res.ColorStateList;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -45,15 +47,34 @@ public final class MainActivity extends GameActivity {
             "RACE MAP",
             "INFINITY PROCEDURAL GENERATION SANDBOX"
     };
+    private static final String[] DRIVE_MODE_LABELS = {
+            "FREE ROAM", "TIME ATTACK • 60s", "DRIFT SCORE"
+    };
+    private static final int COIN_SCORE_STEP = 2500;
+    private static final int TIME_ATTACK_MILLIS = 60000;
 
     private boolean nativeLibraryLoaded;
     private boolean drivingStarted;
     private int selectedCarIndex = 5;
     private int selectedMapIndex = 1;
+    private int selectedDriveMode;
+    private int bestDriftScore;
+    private int coinBalance;
+    private int coinsAwardedThisRun;
     private FrameLayout menuOverlay;
     private FrameLayout modalOverlay;
     private TextView menuSelectedVehicle;
     private TextView menuSelectedMap;
+    private TextView menuSelectedMode;
+    private TextView hudStats;
+    private Handler hudHandler;
+    private final Runnable hudRefreshTask = new Runnable() {
+        @Override public void run() {
+            if (!drivingStarted || hudStats == null || hudHandler == null) return;
+            refreshDriveHud();
+            hudHandler.postDelayed(this, 120L);
+        }
+    };
     private boolean uiPaused;
     private boolean fxaaEnabled = true;
     private boolean msaaEnabled;
@@ -79,6 +100,12 @@ public final class MainActivity extends GameActivity {
     private static native void nativeSetCrashStagePath(String path);
     private static native void nativeSelectCar(int index);
     private static native void nativeSelectMap(int index);
+    private static native void nativeSelectDriveMode(int index);
+    private static native int nativeGetDriftScore();
+    private static native int nativeGetDriftCombo();
+    private static native int nativeGetSpeedKph();
+    private static native long nativeGetModeElapsedMillis();
+    private static native boolean nativeIsTimeAttackComplete();
     private static native void nativeSetPaused(boolean paused);
     private static native void nativeSetAudioVolumes(float music, float game);
     private static native void nativeSetGraphicsOptions(boolean fxaa, boolean msaa);
@@ -103,6 +130,11 @@ public final class MainActivity extends GameActivity {
             selectedMapIndex = getPreferences(MODE_PRIVATE).getInt("selected_map", 1);
             selectedMapIndex = Math.max(0, Math.min(MAP_LABELS.length - 1, selectedMapIndex));
             nativeSelectMap(selectedMapIndex);
+            selectedDriveMode = getPreferences(MODE_PRIVATE).getInt("drive_mode", 0);
+            selectedDriveMode = Math.max(0, Math.min(DRIVE_MODE_LABELS.length - 1, selectedDriveMode));
+            nativeSelectDriveMode(selectedDriveMode);
+            bestDriftScore = getPreferences(MODE_PRIVATE).getInt("best_drift_score", 0);
+            coinBalance = getPreferences(MODE_PRIVATE).getInt("coin_balance", 0);
             musicSoundPercent = getPreferences(MODE_PRIVATE).getInt("music_volume", 72);
             gameSoundPercent = getPreferences(MODE_PRIVATE).getInt("game_volume", 88);
             fxaaEnabled = getPreferences(MODE_PRIVATE).getBoolean("fxaa_enabled", true);
@@ -121,6 +153,7 @@ public final class MainActivity extends GameActivity {
         }
         CrashDiagnostics.writeStage(this, "java: native library loaded; before GameActivity super.onCreate");
         super.onCreate(savedInstanceState);
+        hudHandler = new Handler(Looper.getMainLooper());
         CrashDiagnostics.writeStage(this, "java: GameActivity super.onCreate completed");
         addMainMenu();
     }
@@ -129,11 +162,13 @@ public final class MainActivity extends GameActivity {
     protected void onResume() {
         super.onResume();
         if (nativeLibraryLoaded && !uiPaused) nativeSetPaused(false);
+        if (drivingStarted && !uiPaused) startHudUpdates();
         CrashDiagnostics.writeStage(this, "java: Activity resumed");
     }
 
     @Override
     protected void onPause() {
+        stopHudUpdates();
         leftPressed = rightPressed = throttlePressed = false;
         reversePressed = driftPressed = false;
         analogSteering = 0.0f;
@@ -145,6 +180,7 @@ public final class MainActivity extends GameActivity {
 
     @Override
     protected void onDestroy() {
+        stopHudUpdates();
         super.onDestroy();
         if (isFinishing()) {
             CrashDiagnostics.writeStage(this, "java: Activity finishing");
@@ -169,6 +205,55 @@ public final class MainActivity extends GameActivity {
         nativeSetControls(throttlePressed ? 1.0f : 0.0f,
                 reversePressed ? 1.0f : 0.0f, steering,
                 driftPressed ? 1.0f : 0.0f);
+    }
+
+    private void startHudUpdates() {
+        if (hudHandler == null || !drivingStarted || hudStats == null) return;
+        hudHandler.removeCallbacks(hudRefreshTask);
+        refreshDriveHud();
+        hudHandler.postDelayed(hudRefreshTask, 120L);
+    }
+
+    private void stopHudUpdates() {
+        if (hudHandler != null) hudHandler.removeCallbacks(hudRefreshTask);
+    }
+
+    private void refreshDriveHud() {
+        if (hudStats == null) return;
+        int score = Math.max(0, nativeGetDriftScore());
+        int combo = Math.max(1, nativeGetDriftCombo());
+        int speed = Math.max(0, nativeGetSpeedKph());
+        long elapsed = Math.max(0L, nativeGetModeElapsedMillis());
+
+        if (score > bestDriftScore) {
+            bestDriftScore = score;
+            getPreferences(MODE_PRIVATE).edit()
+                    .putInt("best_drift_score", bestDriftScore).apply();
+        }
+        if (selectedDriveMode != 0) {
+            int rewardTier = score / COIN_SCORE_STEP;
+            if (rewardTier > coinsAwardedThisRun) {
+                coinBalance += rewardTier - coinsAwardedThisRun;
+                coinsAwardedThisRun = rewardTier;
+                getPreferences(MODE_PRIVATE).edit()
+                        .putInt("coin_balance", coinBalance).apply();
+            }
+        }
+
+        String detail;
+        if (selectedDriveMode == 1) {
+            long remaining = Math.max(0L, TIME_ATTACK_MILLIS - elapsed);
+            detail = "T-" + ((remaining + 999L) / 1000L) + "s  •  " +
+                    score + " / " + COIN_SCORE_STEP + " PTS";
+            if (nativeIsTimeAttackComplete()) detail = "TIME UP  •  " + score + " PTS";
+        } else if (selectedDriveMode == 2) {
+            detail = score + " PTS  •  x" + combo + " COMBO";
+        } else {
+            detail = "FREE ROAM";
+        }
+        hudStats.setText("SPD " + speed + " KM/H  •  " +
+                DRIVE_MODE_LABELS[selectedDriveMode] + "\n" + detail +
+                "\nBANK " + coinBalance + "  •  BEST " + bestDriftScore);
     }
 
     private TextView makeControl(String label, String description, String spriteFile) {
@@ -359,6 +444,7 @@ public final class MainActivity extends GameActivity {
 
     private void showPauseMenu() {
         if (!drivingStarted) return;
+        stopHudUpdates();
         uiPaused = true;
         leftPressed = rightPressed = throttlePressed = false;
         reversePressed = driftPressed = false;
@@ -381,7 +467,10 @@ public final class MainActivity extends GameActivity {
         if (drivingStarted) {
             uiPaused = !resumeGame;
             nativeSetPaused(!resumeGame);
-            if (resumeGame) addTouchControls();
+            if (resumeGame) {
+                addTouchControls();
+                startHudUpdates();
+            }
         }
     }
 
@@ -797,6 +886,24 @@ public final class MainActivity extends GameActivity {
         panel.addView(chooseMap, chooseMapLayout);
         chooseMap.setOnClickListener(view -> showMapPicker());
 
+        menuSelectedMode = new TextView(this);
+        menuSelectedMode.setText(DRIVE_MODE_LABELS[selectedDriveMode]);
+        menuSelectedMode.setTextColor(Color.rgb(112, 205, 221));
+        menuSelectedMode.setTextSize(11.0f);
+        menuSelectedMode.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        menuSelectedMode.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams modeLabelLayout = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        modeLabelLayout.topMargin = dp(8);
+        panel.addView(menuSelectedMode, modeLabelLayout);
+
+        TextView chooseMode = makeMenuButton("PILIH MODE", false);
+        LinearLayout.LayoutParams chooseModeLayout = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
+        chooseModeLayout.topMargin = dp(3);
+        panel.addView(chooseMode, chooseModeLayout);
+        chooseMode.setOnClickListener(view -> showDriveModePicker());
+
         TextView start = makeMenuButton("MULAI BERKENDARA", true);
         LinearLayout.LayoutParams startLayout = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
@@ -804,15 +911,20 @@ public final class MainActivity extends GameActivity {
         panel.addView(start, startLayout);
         start.setOnClickListener(view -> startDriving());
 
+        ScrollView menuScroll = new ScrollView(this);
+        menuScroll.setFillViewport(false);
+        menuScroll.setVerticalScrollBarEnabled(false);
+        menuScroll.addView(panel);
         FrameLayout.LayoutParams panelLayout = new FrameLayout.LayoutParams(
-                dp(380), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
-        panelLayout.setMargins(dp(18), dp(14), dp(18), dp(14));
-        menuOverlay.addView(panel, panelLayout);
+                dp(380), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER);
+        panelLayout.setMargins(dp(18), dp(10), dp(18), dp(10));
+        menuOverlay.addView(menuScroll, panelLayout);
         decor.addView(menuOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
     private void showVehiclePicker() {
+        stopHudUpdates();
         final boolean resumeAfterPicker = drivingStarted && !uiPaused;
         if (drivingStarted) nativeSetPaused(true);
         createModalOverlay("SELECT VEHICLE");
@@ -860,6 +972,7 @@ public final class MainActivity extends GameActivity {
                 if (resumeAfterPicker) {
                     uiPaused = false;
                     nativeSetPaused(false);
+                    startHudUpdates();
                 } else if (drivingStarted) {
                     uiPaused = true;
                     nativeSetPaused(true);
@@ -871,6 +984,7 @@ public final class MainActivity extends GameActivity {
             if (resumeAfterPicker) {
                 uiPaused = false;
                 nativeSetPaused(false);
+                startHudUpdates();
             } else if (drivingStarted) {
                 uiPaused = true;
                 nativeSetPaused(true);
@@ -879,6 +993,7 @@ public final class MainActivity extends GameActivity {
     }
 
     private void showMapPicker() {
+        stopHudUpdates();
         final boolean resumeAfterPicker = drivingStarted && !uiPaused;
         if (drivingStarted) nativeSetPaused(true);
         createModalOverlay("SELECT MAP");
@@ -902,6 +1017,7 @@ public final class MainActivity extends GameActivity {
                 if (resumeAfterPicker) {
                     uiPaused = false;
                     nativeSetPaused(false);
+                    startHudUpdates();
                 } else if (drivingStarted) {
                     uiPaused = true;
                     nativeSetPaused(true);
@@ -913,6 +1029,55 @@ public final class MainActivity extends GameActivity {
             if (resumeAfterPicker) {
                 uiPaused = false;
                 nativeSetPaused(false);
+                startHudUpdates();
+            } else if (drivingStarted) {
+                uiPaused = true;
+                nativeSetPaused(true);
+            }
+        });
+    }
+
+    private void showDriveModePicker() {
+        stopHudUpdates();
+        final boolean resumeAfterPicker = drivingStarted && !uiPaused;
+        if (drivingStarted) nativeSetPaused(true);
+        createModalOverlay("SELECT DRIVE MODE");
+        LinearLayout panel = modalPanel();
+        if (panel == null) return;
+        for (int i = 0; i < DRIVE_MODE_LABELS.length; ++i) {
+            final int index = i;
+            TextView choice = makeMenuButton(
+                    (i == selectedDriveMode ? "●  " : "○  ") + DRIVE_MODE_LABELS[i],
+                    i == selectedDriveMode);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+            params.topMargin = dp(7);
+            panel.addView(choice, params);
+            choice.setOnClickListener(view -> {
+                selectedDriveMode = index;
+                coinsAwardedThisRun = 0;
+                nativeSelectDriveMode(index);
+                getPreferences(MODE_PRIVATE).edit()
+                        .putInt("drive_mode", index).apply();
+                if (menuSelectedMode != null)
+                    menuSelectedMode.setText(DRIVE_MODE_LABELS[index]);
+                closeModal(false);
+                if (resumeAfterPicker) {
+                    uiPaused = false;
+                    nativeSetPaused(false);
+                    startHudUpdates();
+                } else if (drivingStarted) {
+                    uiPaused = true;
+                    nativeSetPaused(true);
+                }
+            });
+        }
+        addPanelButton(panel, "CLOSE", false, () -> {
+            closeModal(false);
+            if (resumeAfterPicker) {
+                uiPaused = false;
+                nativeSetPaused(false);
+                startHudUpdates();
             } else if (drivingStarted) {
                 uiPaused = true;
                 nativeSetPaused(true);
@@ -929,6 +1094,7 @@ public final class MainActivity extends GameActivity {
             menuOverlay = null;
         }
         uiPaused = false;
+        coinsAwardedThisRun = 0;
         nativeSetPaused(false);
         addCameraDragArea();
         addTouchControls();
@@ -954,6 +1120,27 @@ public final class MainActivity extends GameActivity {
         mapLayout.setMargins(dp(14), dp(54), 0, 0);
         decor.addView(mapButton, mapLayout);
         mapButton.setOnClickListener(view -> showMapPicker());
+
+        TextView modeButton = makeMenuButton("MODE  ▾", false);
+        modeButton.setTextSize(11.0f);
+        FrameLayout.LayoutParams modeLayout = new FrameLayout.LayoutParams(
+                dp(112), dp(34), Gravity.TOP | Gravity.START);
+        modeLayout.setMargins(dp(14), dp(94), 0, 0);
+        decor.addView(modeButton, modeLayout);
+        modeButton.setOnClickListener(view -> showDriveModePicker());
+
+        hudStats = new TextView(this);
+        hudStats.setTextColor(Color.rgb(180, 229, 243));
+        hudStats.setTextSize(10.0f);
+        hudStats.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        hudStats.setGravity(Gravity.END);
+        hudStats.setShadowLayer(dp(2), 0.0f, 0.0f, Color.BLACK);
+        FrameLayout.LayoutParams statsLayout = new FrameLayout.LayoutParams(
+                dp(220), dp(66), Gravity.TOP | Gravity.END);
+        statsLayout.setMargins(0, dp(56), dp(14), 0);
+        decor.addView(hudStats, statsLayout);
+        refreshDriveHud();
+        startHudUpdates();
 
         TextView pauseButton = makeMenuButton("Ⅱ  PAUSE", true);
         pauseButton.setTextSize(11.0f);

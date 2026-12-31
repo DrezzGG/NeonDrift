@@ -111,3 +111,12 @@ The root assetpack ZIP contains four nested Kenney City Kit packs. A small subse
 
 ### Stage 2C build gate repair
 - The first combined runtime build exposed duplicate raw-string closing delimiters around the GLES compute and particle fragment shader literals. The duplicate delimiters are removed without changing shader source or map/effects logic. CI run #97 failed at C++ compilation; rerun is required.
+
+
+## Drive modes and local score progression
+
+- Three drive modes are selectable from the main menu and in-game HUD: Free Roam, a 60-second Time Attack drift challenge, and endless Drift Score.
+- Drift points reward sustained slip and lateral velocity, with a combo multiplier that increases during continuous drift and returns to x1 after the grace period.
+- The HUD reports speed, score/combo, Time Attack remaining time, wallet coins, and personal best. Android app preferences persist the selected mode, best drift score, and coin balance.
+- One virtual coin is awarded per 2,500 points earned during a run. This is a local prototype reward counter; no purchases, networking, or monetized currency are involved.
+- Time Attack currently runs as a 60-second drift-score challenge. Circuit checkpoints, lap timer, and ghost replay are not yet implemented.

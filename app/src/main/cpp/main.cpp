@@ -43,6 +43,10 @@ std::atomic<float> gSteering{0.0f};
 std::atomic<float> gHandbrake{0.0f};
 std::atomic<int> gSelectedCarIndex{5};
 std::atomic<int> gSelectedMapIndex{1}; // 0=flat, 1=race circuit, 2=procedural city.
+std::atomic<int> gSelectedDriveMode{0}; // 0=free roam, 1=60-second time attack, 2=drift score.
+std::atomic<int> gHudDriftScore{0}, gHudDriftCombo{1}, gHudSpeedKph{0};
+std::atomic<std::int64_t> gHudModeElapsedMillis{0};
+std::atomic<bool> gHudTimeAttackComplete{false};
 std::atomic<float> gMusicVolume{0.72f}, gGameVolume{0.88f};
 std::atomic<float> gCameraOffsetX{0.0f}, gCameraOffsetZ{0.0f};
 std::atomic<bool> gUserPaused{false}, gFxaaEnabled{true}, gMsaaEnabled{false};
@@ -220,6 +224,15 @@ struct EngineState {
     std::vector<PlacedModel> mapObjects;
     std::vector<StaticCollisionBox> mapCollisionBoxes;
     int selectedMapIndex = 1;
+    int selectedDriveMode = 0;
+    float modeElapsedSeconds = 0.0f;
+    float comboBuildSeconds = 0.0f;
+    float comboGraceSeconds = 0.0f;
+    float scoreFraction = 0.0f;
+    int driftScore = 0;
+    int driftCombo = 1;
+    bool modeRunStarted = false;
+    bool timeAttackComplete = false;
     float arenaMinX = -84.0f, arenaMaxX = 84.0f;
     float arenaMinZ = -84.0f, arenaMaxZ = 84.0f;
     std::array<float, 2> rearWheelLocalX{{-0.52f, 0.52f}};
@@ -258,6 +271,29 @@ struct EngineState {
     StreamingMp3 driftMusic;
     std::array<StreamingMp3, 7> raceCues;
 };
+
+void publishDriveModeTelemetry(const EngineState& engine) {
+    gHudDriftScore.store(engine.driftScore, std::memory_order_relaxed);
+    gHudDriftCombo.store(engine.driftCombo, std::memory_order_relaxed);
+    gHudSpeedKph.store(static_cast<int>(std::lround(
+        std::abs(engine.vehicle.speed) * 3.6f)), std::memory_order_relaxed);
+    gHudModeElapsedMillis.store(static_cast<std::int64_t>(std::lround(
+        engine.modeElapsedSeconds * 1000.0f)), std::memory_order_relaxed);
+    gHudTimeAttackComplete.store(engine.timeAttackComplete, std::memory_order_relaxed);
+}
+
+void resetDriveModeSession(EngineState& engine, int mode) {
+    engine.selectedDriveMode = std::clamp(mode, 0, 2);
+    engine.modeElapsedSeconds = 0.0f;
+    engine.comboBuildSeconds = 0.0f;
+    engine.comboGraceSeconds = 0.0f;
+    engine.scoreFraction = 0.0f;
+    engine.driftScore = 0;
+    engine.driftCombo = 1;
+    engine.modeRunStarted = false;
+    engine.timeAttackComplete = false;
+    publishDriveModeTelemetry(engine);
+}
 
 struct Vec3 {
     float x;
@@ -602,6 +638,7 @@ void loadMapSelection(EngineState& engine, AAssetManager* assets, int mapIndex) 
     engine.vehicle.skidAmount = 0.0f;
     engine.lastSafeX = engine.vehicle.x; engine.lastSafeZ = engine.vehicle.z;
     engine.cameraInitialized = false;
+    resetDriveModeSession(engine, engine.selectedDriveMode);
     engine.rearWheelHistoryValid.fill(false);
     for (SkidMark& mark : engine.skidMarks) mark.age = 99.0f;
     for (GpuParticle& particle : engine.particles) particle.positionLife[3] = 0.0f;
@@ -1841,7 +1878,21 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
         engine.audio.setEngineSpeed(0.0f);
         engine.audio.setSkidAmount(0.0f);
         engine.audio.setMusicScene(AudioMusicScene::Menu);
+        publishDriveModeTelemetry(engine);
         return;
+    }
+
+    if (engine.selectedDriveMode == 1 && !engine.timeAttackComplete) {
+        if (!engine.modeRunStarted && (throttle > 0.05f || reverseInput > 0.05f))
+            engine.modeRunStarted = true;
+        if (engine.modeRunStarted) {
+            engine.modeElapsedSeconds = std::min(60.0f,
+                engine.modeElapsedSeconds + dt);
+            if (engine.modeElapsedSeconds >= 60.0f) {
+                engine.timeAttackComplete = true;
+                LOGI("Time Attack complete: score=%d", engine.driftScore);
+            }
+        }
     }
 
     const CarHandling& h = kCarHandling[static_cast<std::size_t>(
@@ -2056,6 +2107,38 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
 
     const bool makingMarks = std::abs(car.speed) > 4.0f && car.skidAmount > 0.18f &&
         (handbrake > 0.18f || std::abs(car.driftAngle) > 0.13f);
+    const bool scoreModeActive = engine.selectedDriveMode == 2 ||
+        (engine.selectedDriveMode == 1 && !engine.timeAttackComplete);
+    const bool scoringDrift = scoreModeActive && makingMarks &&
+        std::abs(car.speed) > 7.0f && driftRatio > 0.16f;
+    if (scoringDrift) {
+        engine.comboGraceSeconds = 1.35f;
+        engine.comboBuildSeconds += dt;
+        if (engine.comboBuildSeconds >= 1.20f && engine.driftCombo < 8) {
+            ++engine.driftCombo;
+            engine.comboBuildSeconds -= 1.20f;
+        }
+        const float style = std::clamp(driftRatio * 0.68f +
+                                       lateralRatio * 0.32f, 0.0f, 1.0f);
+        const float pointsPerSecond =
+            (std::abs(car.speed) * 0.34f + style * 18.0f +
+             car.skidAmount * 11.0f) * style * static_cast<float>(engine.driftCombo);
+        engine.scoreFraction += pointsPerSecond * dt;
+        const int earned = static_cast<int>(engine.scoreFraction);
+        if (earned > 0) {
+            engine.driftScore = std::min(999999999, engine.driftScore + earned);
+            engine.scoreFraction -= static_cast<float>(earned);
+        }
+    } else {
+        engine.comboBuildSeconds = 0.0f;
+        if (engine.comboGraceSeconds > 0.0f) {
+            engine.comboGraceSeconds = std::max(0.0f, engine.comboGraceSeconds - dt);
+        } else {
+            engine.driftCombo = 1;
+        }
+        if (engine.selectedDriveMode == 0 || engine.timeAttackComplete)
+            engine.driftCombo = 1;
+    }
     float wheelX[2]{};
     float wheelZ[2]{};
     rearWheelWorldPositions(engine, wheelX, wheelZ);
@@ -2162,6 +2245,7 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
         car.skidAmount > 0.16f && std::abs(car.speed) > 6.0f
             ? AudioMusicScene::Drift
             : AudioMusicScene::Menu);
+    publishDriveModeTelemetry(engine);
 }
 void destroyEgl(EglState& state) {
     if (state.display != EGL_NO_DISPLAY) {
@@ -2341,6 +2425,8 @@ extern "C" void android_main(android_app* app) {
         ? "native: selected vehicle loaded"
         : "native: selected vehicle fallback loaded");
 
+    engine.selectedDriveMode = std::clamp(
+        gSelectedDriveMode.load(std::memory_order_relaxed), 0, 2);
     engine.selectedMapIndex = std::clamp(
         gSelectedMapIndex.load(std::memory_order_relaxed), 0, 2);
     loadMapSelection(engine, assets, engine.selectedMapIndex);
@@ -2442,6 +2528,13 @@ extern "C" void android_main(android_app* app) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(150));
                 continue;
             }
+        }
+
+        const int requestedMode = std::clamp(
+            gSelectedDriveMode.load(std::memory_order_relaxed), 0, 2);
+        if (requestedMode != engine.selectedDriveMode) {
+            resetDriveModeSession(engine, requestedMode);
+            LOGI("Drive mode changed to %d", requestedMode);
         }
 
         const int requestedMap = std::clamp(
@@ -2569,6 +2662,40 @@ Java_com_drezz_neondrift_MainActivity_nativeSelectMap(
     JNIEnv*, jclass, jint index) {
     gSelectedMapIndex.store(std::clamp(static_cast<int>(index), 0, 2),
                             std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_drezz_neondrift_MainActivity_nativeSelectDriveMode(
+    JNIEnv*, jclass, jint index) {
+    gSelectedDriveMode.store(std::clamp(static_cast<int>(index), 0, 2),
+                             std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_drezz_neondrift_MainActivity_nativeGetDriftScore(JNIEnv*, jclass) {
+    return gHudDriftScore.load(std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_drezz_neondrift_MainActivity_nativeGetDriftCombo(JNIEnv*, jclass) {
+    return gHudDriftCombo.load(std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_drezz_neondrift_MainActivity_nativeGetSpeedKph(JNIEnv*, jclass) {
+    return gHudSpeedKph.load(std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_drezz_neondrift_MainActivity_nativeGetModeElapsedMillis(JNIEnv*, jclass) {
+    return static_cast<jlong>(
+        gHudModeElapsedMillis.load(std::memory_order_relaxed));
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_drezz_neondrift_MainActivity_nativeIsTimeAttackComplete(JNIEnv*, jclass) {
+    return gHudTimeAttackComplete.load(std::memory_order_relaxed)
+        ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT void JNICALL
