@@ -170,10 +170,19 @@ struct EngineState {
     ModelAsset playerCar;
     int selectedCarIndex = 5;
     VehicleState vehicle;
-    float cameraX = 0.0f;
-    float cameraY = 17.0f;
-    float cameraZ = -7.0f;
+    // Spring rig; world Y is locked so the 2.5D pitch cannot be dragged.
+    float cameraX = 0.0f, cameraY = 15.5f, cameraZ = -10.0f;
+    float cameraVelocityX = 0.0f, cameraVelocityZ = 0.0f;
+    float cameraRollRadians = 0.0f, cameraFovDegrees = 42.0f;
     bool cameraInitialized = false;
+    float physicsAccumulator = 0.0f;
+    // Anti-stuck recovery remembers a safe point, away from the rails.
+    float lastSafeX = 0.0f, lastSafeZ = 0.0f;
+    float blockedSeconds = 0.0f, respawnElapsed = 0.0f;
+    float respawnStartX = 0.0f, respawnStartZ = 0.0f;
+    bool respawning = false;
+    // Empty in current single-player-car mode; supports future traffic actors.
+    std::vector<VehicleState> trafficVehicles;
     std::array<GpuParticle, kParticleCount> particles{};
     std::array<bool, kParticleCount> particleDirty{};
     std::size_t nextParticle = 0;
@@ -247,6 +256,32 @@ void mat4RotationX(float angle, float output[16]) {
     const float c = std::cos(angle), s = std::sin(angle);
     output[5] = c; output[6] = s; output[9] = -s; output[10] = c;
 }
+
+// Runtime tuning values: world-unit distances, radians for angles, seconds for time.
+namespace tuning {
+constexpr float kFixedPhysicsStep = 1.0f / 60.0f;
+constexpr int kMaxPhysicsStepsPerFrame = 12;
+constexpr float kMaxFrameDelta = 0.20f;
+constexpr float kCameraHeight = 15.5f;              // Locked world-Y elevation.
+constexpr float kCameraFollowDistance = 10.5f;      // Trailing spring-arm offset.
+constexpr float kCameraLookAhead = 5.0f;
+constexpr float kCameraSpeedLookAhead = 3.0f;
+constexpr float kCameraLagSeconds = 0.12f;          // Velocity lag adds sense of speed.
+constexpr float kCameraSpringStrength = 30.0f;      // Higher = tighter follow.
+constexpr float kCameraDampingRatio = 0.92f;        // Near 1.0 minimizes overshoot.
+constexpr float kCameraRollMaxRadians = 2.8f * kPi / 180.0f;
+constexpr float kCameraRollDamping = 6.0f;
+constexpr float kCameraBaseFov = 42.0f;
+constexpr float kCameraSpeedFov = 6.0f;
+constexpr float kCameraFovDamping = 4.5f;
+constexpr float kCollisionStepDistance = 0.20f;     // Smaller protects thin barriers.
+constexpr float kVehicleCollisionRadius = 1.45f;
+constexpr float kArenaHalfExtent = 84.0f;
+constexpr float kStuckSpeedThreshold = 2.0f;
+constexpr float kStuckThrottleThreshold = 0.55f;
+constexpr float kStuckCollisionSeconds = 1.35f;
+constexpr float kRespawnDuration = 0.70f;
+} // namespace tuning
 
 void mat4Perspective(float fovRadians, float aspect,
                      float nearPlane, float farPlane, float output[16]) {
@@ -675,6 +710,12 @@ bool initializeRenderer(const ModelAsset& model,
         appendGuideQuad(-85.0f, static_cast<float>(coordinate),
                         85.0f, static_cast<float>(coordinate), 0.018f, 0.22f);
     }
+    // Visible boundary strips align with the arena collision walls.
+    constexpr float rail = tuning::kArenaHalfExtent;
+    appendGuideQuad(-rail, -rail, rail, -rail, 0.10f, 0.72f);
+    appendGuideQuad(-rail, rail, rail, rail, 0.10f, 0.72f);
+    appendGuideQuad(-rail, -rail, -rail, rail, 0.10f, 0.72f);
+    appendGuideQuad(rail, -rail, rail, rail, 0.10f, 0.72f);
     renderer.proceduralVertexCount = guides.size();
     glGenBuffers(1, &renderer.proceduralBuffer);
     glBindBuffer(GL_ARRAY_BUFFER, renderer.proceduralBuffer);
@@ -696,6 +737,7 @@ bool initializeRenderer(const ModelAsset& model,
         : "native: renderer initialization incomplete");
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
+    glClearDepthf(1.0f);
     glDisable(GL_CULL_FACE);
     return renderer.ready;
 }
@@ -811,31 +853,25 @@ void drawFrame(EglState& egl, RendererState& renderer,
     const bool targetsReady=ensureFrameTargets(renderer,width,height,gMsaaEnabled.load(std::memory_order_relaxed));
     glBindFramebuffer(GL_FRAMEBUFFER,targetsReady?(renderer.msaaActive?renderer.msaaFramebuffer:renderer.sceneFramebuffer):0);
     glViewport(0,0,width,height);glClearColor(0.985f,0.99f,1.0f,1.0f);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-    // Follow camera is farther back; drag pan is restricted to world X/Z.
+    // The spring advances in updateCameraRig() using deltaTime.
+    const Vec3 eye{engine.cameraX, tuning::kCameraHeight, engine.cameraZ};
     const float forwardX = std::sin(vehicle.yaw);
     const float forwardZ = std::cos(vehicle.yaw);
-    const float desiredCameraX=vehicle.x-forwardX*7.2f+gCameraOffsetX.load(std::memory_order_relaxed);
-    const float desiredCameraZ=vehicle.z-forwardZ*7.2f-3.8f+gCameraOffsetZ.load(std::memory_order_relaxed);
-    if (!engine.cameraInitialized) {
-        engine.cameraX = desiredCameraX;
-        engine.cameraZ = desiredCameraZ;
-        engine.cameraInitialized = true;
-    }
-    const float cameraFollow = 1.0f - std::exp(-5.5f / 60.0f);
-    engine.cameraX += (desiredCameraX - engine.cameraX) * cameraFollow;
-    engine.cameraY = 17.0f; // Locked elevation; camera drag cannot change world Y.
-    engine.cameraZ += (desiredCameraZ - engine.cameraZ) * cameraFollow;
-    const Vec3 eye{engine.cameraX, engine.cameraY, engine.cameraZ};
+    const float speedRatio = std::min(1.0f,
+        vehicle.speed / kCarHandling[static_cast<std::size_t>(engine.selectedCarIndex)].maxSpeed);
     const Vec3 target{
-        vehicle.x + forwardX * 1.5f,
-        0.0f,
-        vehicle.z + forwardZ * 1.5f
+        vehicle.x + forwardX * (tuning::kCameraLookAhead +
+                                tuning::kCameraSpeedLookAhead * speedRatio),
+        0.75f,
+        vehicle.z + forwardZ * (tuning::kCameraLookAhead +
+                                tuning::kCameraSpeedLookAhead * speedRatio)
     };
-    const Vec3 up{0.0f, 1.0f, 0.0f};
+    const Vec3 up{std::sin(engine.cameraRollRadians),
+                  std::cos(engine.cameraRollRadians), 0.0f};
     float projection[16], view[16], viewProjection[16];
-    mat4Perspective(43.0f * kPi / 180.0f,
+    mat4Perspective(engine.cameraFovDegrees * kPi / 180.0f,
                     static_cast<float>(width) / static_cast<float>(height),
-                    0.1f, 180.0f, projection);
+                    0.25f, 180.0f, projection);
     mat4LookAt(eye, target, up, view);
     mat4Multiply(projection, view, viewProjection);
 
@@ -895,8 +931,25 @@ void drawFrame(EglState& egl, RendererState& renderer,
         strip(-halfWidth+soft,halfWidth-soft,alpha,alpha);
         strip(halfWidth-soft,halfWidth,alpha,0.0f);
     };
+    // Transparent tire decals are sorted back-to-front in camera space.
+    // Opaque vehicle geometry below relies on the depth buffer, not painter sorting.
+    std::array<const SkidMark*, kSkidMarkCount> sortedMarks{};
+    std::size_t activeMarkCount = 0;
     for (const SkidMark& mark : engine.skidMarks) {
-        if (mark.age >= 14.0f) continue;
+        if (mark.age < 14.0f) sortedMarks[activeMarkCount++] = &mark;
+    }
+    auto cameraDistanceSq = [&eye](const SkidMark* mark) {
+        const float dx = mark->x - eye.x;
+        const float dz = mark->z - eye.z;
+        return dx * dx + dz * dz + eye.y * eye.y;
+    };
+    std::sort(sortedMarks.begin(), sortedMarks.begin() +
+              static_cast<std::ptrdiff_t>(activeMarkCount),
+              [&cameraDistanceSq](const SkidMark* a, const SkidMark* b) {
+                  return cameraDistanceSq(a) > cameraDistanceSq(b);
+              });
+    for (std::size_t i = 0; i < activeMarkCount; ++i) {
+        const SkidMark& mark = *sortedMarks[i];
         const float fade = (1.0f - mark.age / 14.0f) * 0.52f;
         appendMarkQuad(mark.x, mark.z, mark.yaw, -0.38f, fade);
         appendMarkQuad(mark.x, mark.z, mark.yaw, 0.38f, fade);
@@ -991,8 +1044,64 @@ void drawFrame(EglState& egl, RendererState& renderer,
     else glBindFramebuffer(GL_FRAMEBUFFER,0);
 }
 
+void updateCameraRig(EngineState& engine, float deltaSeconds) {
+    float remaining = std::clamp(deltaSeconds, 0.0f, tuning::kMaxFrameDelta);
+    if (remaining <= 0.0f) return;
+    const VehicleState& car = engine.vehicle;
+    const CarHandling& handling =
+        kCarHandling[static_cast<std::size_t>(engine.selectedCarIndex)];
+    const float speedRatio = std::clamp(car.speed / handling.maxSpeed, 0.0f, 1.0f);
+    const float heading = car.yaw + car.driftAngle;
+    const float velocityX = std::sin(heading) * car.speed;
+    const float velocityZ = std::cos(heading) * car.speed;
+
+    // Camera lag is a velocity-based spring-arm offset, not a per-frame lerp.
+    // X/Z may be panned; camera Y stays locked at kCameraHeight.
+    const float desiredX = car.x - std::sin(car.yaw) * tuning::kCameraFollowDistance
+        - velocityX * tuning::kCameraLagSeconds
+        + gCameraOffsetX.load(std::memory_order_relaxed);
+    const float desiredZ = car.z - std::cos(car.yaw) * tuning::kCameraFollowDistance
+        - velocityZ * tuning::kCameraLagSeconds
+        + gCameraOffsetZ.load(std::memory_order_relaxed);
+    if (!engine.cameraInitialized) {
+        engine.cameraX = desiredX;
+        engine.cameraZ = desiredZ;
+        engine.cameraVelocityX = 0.0f;
+        engine.cameraVelocityZ = 0.0f;
+        engine.cameraInitialized = true;
+    }
+
+    const float damping = 2.0f * std::sqrt(tuning::kCameraSpringStrength) *
+                          tuning::kCameraDampingRatio;
+    const float steering = gSteering.load(std::memory_order_relaxed);
+    const float desiredRoll = -steering * speedRatio * tuning::kCameraRollMaxRadians;
+    const float desiredFov = tuning::kCameraBaseFov +
+                             tuning::kCameraSpeedFov * speedRatio * speedRatio;
+
+    // Integrate long frame deltas in <=1/60-second steps to keep the spring stable.
+    while (remaining > 0.0f) {
+        const float dt = std::min(remaining, 1.0f / 60.0f);
+        const float accelX = (desiredX - engine.cameraX) *
+                             tuning::kCameraSpringStrength -
+                             engine.cameraVelocityX * damping;
+        const float accelZ = (desiredZ - engine.cameraZ) *
+                             tuning::kCameraSpringStrength -
+                             engine.cameraVelocityZ * damping;
+        engine.cameraVelocityX += accelX * dt;
+        engine.cameraVelocityZ += accelZ * dt;
+        engine.cameraX += engine.cameraVelocityX * dt;
+        engine.cameraZ += engine.cameraVelocityZ * dt;
+        engine.cameraY = tuning::kCameraHeight;
+        const float rollBlend = 1.0f - std::exp(-tuning::kCameraRollDamping * dt);
+        engine.cameraRollRadians += (desiredRoll - engine.cameraRollRadians) * rollBlend;
+        const float fovBlend = 1.0f - std::exp(-tuning::kCameraFovDamping * dt);
+        engine.cameraFovDegrees += (desiredFov - engine.cameraFovDegrees) * fovBlend;
+        remaining -= dt;
+    }
+}
+
 void updateVehicle(EngineState& engine, float deltaSeconds) {
-    const float dt = std::max(0.0f, std::min(0.05f, deltaSeconds));
+    const float dt = std::max(0.0f, deltaSeconds);
     if (dt <= 0.0f) return;
 
     const float throttle = std::max(0.0f, std::min(1.0f,
@@ -1005,11 +1114,31 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
         gHandbrake.load(std::memory_order_relaxed)));
 
     VehicleState& car = engine.vehicle;
-    const CarHandling& h=kCarHandling[static_cast<std::size_t>(std::max(0,std::min(24,engine.selectedCarIndex)))];
+    if (engine.respawning) {
+        engine.respawnElapsed += dt;
+        const float t = std::clamp(
+            engine.respawnElapsed / tuning::kRespawnDuration, 0.0f, 1.0f);
+        const float smooth = t * t * (3.0f - 2.0f * t);
+        car.x = engine.respawnStartX + (engine.lastSafeX - engine.respawnStartX) * smooth;
+        car.z = engine.respawnStartZ + (engine.lastSafeZ - engine.respawnStartZ) * smooth;
+        car.speed = 0.0f;
+        car.driftAngle *= std::max(0.0f, 1.0f - dt * 4.0f);
+        car.skidAmount = 0.0f;
+        if (t >= 1.0f) {
+            engine.respawning = false;
+            engine.blockedSeconds = 0.0f;
+        }
+        engine.audio.setEngineSpeed(0.0f);
+        engine.audio.setSkidAmount(0.0f);
+        engine.audio.setMusicScene(AudioMusicScene::Menu);
+        return;
+    }
+    const CarHandling& h = kCarHandling[static_cast<std::size_t>(
+        std::clamp(engine.selectedCarIndex, 0, 24))];
     const float drag=0.38f+car.speed*(0.045f+h.mass*0.012f);
     car.speed=std::max(0.0f,std::min(h.maxSpeed,car.speed+(throttle*h.acceleration-brake*h.braking-drag)*dt));
     const float steeringAngle=steering*h.steering, handbrakeBoost=handbrake>0.5f?1.45f:1.0f;
-    const float yawRate=-(car.speed/(2.75f*h.mass))*std::tan(steeringAngle)*handbrakeBoost;
+    const float yawRate=(car.speed/(2.75f*h.mass))*std::tan(steeringAngle)*handbrakeBoost;
     car.yaw+=yawRate*dt;
     const float speedFactor=std::min(1.0f,car.speed/8.0f);
     car.steerAngle=steering*h.steering*(0.32f+0.50f*speedFactor);
@@ -1022,15 +1151,78 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
         const float wheelSpeed=std::max(0.0f,car.speed+yawRate*side*0.48f);
         car.wheelSpin[w]+=wheelSpeed*dt/0.34f;
     }
-    const float heading=car.yaw+car.driftAngle;
-    float nx=car.x+std::sin(heading)*car.speed*dt;
-    float nz=car.z+std::cos(heading)*car.speed*dt;
-    constexpr float arenaLimit=84.0f;
-    bool collided=false;
-    if(nx>arenaLimit-1.0f||nx< -arenaLimit+1.0f){nx=std::max(-arenaLimit+1.0f,std::min(arenaLimit-1.0f,nx));collided=true;}
-    if(nz>arenaLimit-1.45f||nz< -arenaLimit+1.45f){nz=std::max(-arenaLimit+1.45f,std::min(arenaLimit-1.45f,nz));collided=true;}
-    car.x=nx;car.z=nz;
-    if(collided){car.speed*=0.12f;car.driftAngle*=0.20f;car.skidAmount=std::max(car.skidAmount,0.30f);}
+    const float heading = car.yaw + car.driftAngle;
+    const float moveX = std::sin(heading) * car.speed * dt;
+    const float moveZ = std::cos(heading) * car.speed * dt;
+    const float distance = std::sqrt(moveX * moveX + moveZ * moveZ);
+    const int subSteps = std::max(1, std::min(16, static_cast<int>(
+        std::ceil(distance / tuning::kCollisionStepDistance))));
+    const float stepX = moveX / static_cast<float>(subSteps);
+    const float stepZ = moveZ / static_cast<float>(subSteps);
+    const float safeLimit = tuning::kArenaHalfExtent - tuning::kVehicleCollisionRadius;
+    bool collided = false;
+
+    // Swept sub-stepping: every tested segment is <= 0.20 world units so a
+    // high-speed car cannot jump from one side of a thin guardrail to the other.
+    for (int step = 0; step < subSteps; ++step) {
+        float candidateX = car.x + stepX;
+        float candidateZ = car.z + stepZ;
+        if (candidateX > safeLimit || candidateX < -safeLimit) {
+            candidateX = std::clamp(candidateX, -safeLimit, safeLimit);
+            collided = true;
+        }
+        if (candidateZ > safeLimit || candidateZ < -safeLimit) {
+            candidateZ = std::clamp(candidateZ, -safeLimit, safeLimit);
+            collided = true;
+        }
+
+        // Future NPC cars use the same swept-circle collision path. This list
+        // stays empty in the current single-car scene, avoiding duplicate cars.
+        for (const VehicleState& other : engine.trafficVehicles) {
+            const float dx = candidateX - other.x;
+            const float dz = candidateZ - other.z;
+            const float distanceSq = dx * dx + dz * dz;
+            const float minDistance = tuning::kVehicleCollisionRadius * 2.0f;
+            if (distanceSq < minDistance * minDistance) {
+                const float dist = std::sqrt(std::max(0.0f, distanceSq));
+                const float normalX = dist > 0.001f ? dx / dist : std::sin(car.yaw);
+                const float normalZ = dist > 0.001f ? dz / dist : std::cos(car.yaw);
+                candidateX = other.x + normalX * minDistance;
+                candidateZ = other.z + normalZ * minDistance;
+                collided = true;
+            }
+        }
+        car.x = candidateX;
+        car.z = candidateZ;
+        if (collided) break;
+    }
+
+    if (collided) {
+        car.speed *= 0.12f;
+        car.driftAngle *= 0.20f;
+        car.skidAmount = std::max(car.skidAmount, 0.30f);
+    }
+    if (!collided && std::abs(car.x) < safeLimit - 4.0f &&
+        std::abs(car.z) < safeLimit - 4.0f) {
+        engine.lastSafeX = car.x;
+        engine.lastSafeZ = car.z;
+    }
+    if (collided && throttle >= tuning::kStuckThrottleThreshold &&
+        car.speed <= tuning::kStuckSpeedThreshold) {
+        engine.blockedSeconds += dt;
+    } else if (!collided) {
+        engine.blockedSeconds = 0.0f;
+    }
+    if (engine.blockedSeconds >= tuning::kStuckCollisionSeconds) {
+        engine.respawning = true;
+        engine.respawnElapsed = 0.0f;
+        engine.respawnStartX = car.x;
+        engine.respawnStartZ = car.z;
+        car.speed = 0.0f;
+        car.driftAngle = 0.0f;
+        LOGI("Anti-stuck recovery: easing vehicle to last safe lane point");
+        return;
+    }
 
     const float turnSlip = std::abs(steering) * car.speed / 24.0f;
     const float handbrakeSlip = handbrake * std::abs(steering) * car.speed / 22.0f;
@@ -1141,15 +1333,27 @@ bool createEgl(ANativeWindow* window, EglState& state) {
         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
         EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
         EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
-        EGL_ALPHA_SIZE, 8, EGL_NONE
+        EGL_ALPHA_SIZE, 8,
+        EGL_DEPTH_SIZE, 24, EGL_NONE
     };
     EGLConfig config = nullptr;
     EGLint configCount = 0;
     if (!eglChooseConfig(state.display, configAttributes,
                          &config, 1, &configCount) || configCount < 1) {
-        LOGE("No EGL ES3 window config: 0x%x", eglGetError());
-        destroyEgl(state);
-        return false;
+        // A few GLES 3 devices expose only 16-bit depth; retain depth testing there.
+        const EGLint fallbackDepthAttributes[] = {
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
+            EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+            EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
+            EGL_ALPHA_SIZE, 8, EGL_DEPTH_SIZE, 16, EGL_NONE
+        };
+        if (!eglChooseConfig(state.display, fallbackDepthAttributes,
+                             &config, 1, &configCount) || configCount < 1) {
+            LOGE("No GLES3 window config with 24-bit or 16-bit depth: 0x%x", eglGetError());
+            destroyEgl(state);
+            return false;
+        }
+        LOGW("24-bit EGL depth unavailable; using 16-bit depth buffer");
     }
 
     state.surface = eglCreateWindowSurface(state.display, config, window, nullptr);
@@ -1197,7 +1401,10 @@ bool createEgl(ANativeWindow* window, EglState& state) {
     }
 
     const char* version = reinterpret_cast<const char*>(glGetString(GL_VERSION));
-    LOGI("EGL initialized. OpenGL: %s", version ? version : "unknown");
+    EGLint depthBits = 0;
+    eglGetConfigAttrib(state.display, config, EGL_DEPTH_SIZE, &depthBits);
+    LOGI("EGL initialized. OpenGL: %s; depth=%d-bit",
+         version ? version : "unknown", depthBits);
     writeStartupStage("native: EGL initialized");
     return true;
 }
@@ -1224,6 +1431,7 @@ void handleAppCommand(android_app* app, std::int32_t command) {
             gSteering.store(0.0f);
             gHandbrake.store(0.0f);
             engine->audio.setPaused(true);
+            engine->physicsAccumulator = 0.0f;
             releaseRenderer(engine->renderer);
             destroyEgl(engine->egl);
             LOGI("Game paused; EGL released and audio muted");
@@ -1392,15 +1600,33 @@ extern "C" void android_main(android_app* app) {
         }
 
         const auto now = std::chrono::steady_clock::now();
-        const float deltaSeconds =
-            std::chrono::duration<float>(now - previousFrame).count();
+        const float rawDelta = std::chrono::duration<float>(now - previousFrame).count();
         previousFrame = now;
-        engine.frameDeltaSeconds = deltaSeconds;
+        const float frameDelta = std::clamp(rawDelta, 0.0f, tuning::kMaxFrameDelta);
+        engine.frameDeltaSeconds = frameDelta;
         engine.audio.setMusicVolume(gMusicVolume.load(std::memory_order_relaxed));
         engine.audio.setSfxVolume(gGameVolume.load(std::memory_order_relaxed));
         const bool userPaused = gUserPaused.load(std::memory_order_relaxed);
         engine.audio.setPaused(userPaused);
-        if(!userPaused)updateVehicle(engine,deltaSeconds);
+        if (userPaused) {
+            engine.physicsAccumulator = 0.0f;
+        } else {
+            engine.physicsAccumulator += frameDelta;
+            int steps = 0;
+            while (engine.physicsAccumulator >= tuning::kFixedPhysicsStep &&
+                   steps < tuning::kMaxPhysicsStepsPerFrame) {
+                updateVehicle(engine, tuning::kFixedPhysicsStep);
+                engine.physicsAccumulator -= tuning::kFixedPhysicsStep;
+                ++steps;
+            }
+            // Discard stale backlog after OS stalls to avoid a spiral of death.
+            if (steps == tuning::kMaxPhysicsStepsPerFrame &&
+                engine.physicsAccumulator >= tuning::kFixedPhysicsStep) {
+                engine.physicsAccumulator = std::fmod(
+                    engine.physicsAccumulator, tuning::kFixedPhysicsStep);
+            }
+        }
+        updateCameraRig(engine, frameDelta);
         drawFrame(engine.egl, engine.renderer, engine.playerCar,
                   engine.vehicle, engine);
 
