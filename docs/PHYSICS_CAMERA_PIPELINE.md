@@ -142,3 +142,10 @@ The root assetpack ZIP contains four nested Kenney City Kit packs. A small subse
 
 - The staged GLB accessors were inspected to choose placement scales. The road and crossroad tiles are normalized to 1×1 units; the roundabout tile is approximately 3×3. Small cone/barrier props therefore use substantially larger placement scales than the road tiles.
 - Building/tree placements are separated from the marked parking bays. Prop collision boxes continue to be calculated from each scaled/rotated GLB mesh, so their collision follows the visible assets.
+
+
+## Persistent drift missions
+
+- The menu, pause screen, and in-game HUD expose three locally saved missions: earn 5,000 drift points in a run, reach combo x5, and reach 80 km/h.
+- Mission completion bits persist in Android app preferences. Completing all three awards a one-time 5-coin bonus; normal score-earned coin progression remains separate.
+- These tasks are score/handling challenges, not race checkpoints. Circuit start/finish timing and ghost-lap replay remain unimplemented.

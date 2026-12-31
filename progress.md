@@ -206,3 +206,12 @@ Known asset substitution:
 - [x] Inspected the staged City Kit GLB bounds directly: road tiles are 1×1 units, roundabout tiles are 3×3, cones are approximately 0.075×0.094, and barriers approximately 0.135×0.26 before placement scale.
 - [x] Increased cone/barrier/traffic-light placement scale to useful scene dimensions, moved buildings and trees away from the drift-parking footprint, and shifted the parking-bay markings into a clear area.
 - [ ] In-game appearance, exact object placement, and handling still need physical-device validation.
+
+
+## Stage 4B — persistent missions
+
+- [x] Add three repeatable-to-track but one-time-to-complete career objectives: 5,000 drift points, combo x5, and 80 km/h.
+- [x] Persist the completion mask and the one-time 5-coin mission reward in Android preferences.
+- [x] Expose mission status from the main menu, pause screen, and in-game HUD without replacing drive modes or score rewards.
+- [ ] CI for this mission UI/state update is pending.
+- [ ] Circuit start/finish checkpoints, lap timer, and ghost replay remain outstanding; Time Attack is still a 60-second drift-score challenge.

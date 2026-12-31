@@ -52,6 +52,10 @@ public final class MainActivity extends GameActivity {
     };
     private static final int COIN_SCORE_STEP = 2500;
     private static final int DRIFT_MISSION_TARGET = 5000;
+    private static final int MISSION_COMBO_TARGET = 5;
+    private static final int MISSION_SPEED_TARGET_KPH = 80;
+    private static final int MISSION_REWARD_COINS = 5;
+    private static final int MISSION_MASK_ALL = 0x07;
     private static final int TIME_ATTACK_MILLIS = 60000;
 
     private boolean nativeLibraryLoaded;
@@ -62,11 +66,14 @@ public final class MainActivity extends GameActivity {
     private int bestDriftScore;
     private int coinBalance;
     private int coinsAwardedThisRun;
+    private int missionMask;
+    private boolean missionRewardClaimed;
     private FrameLayout menuOverlay;
     private FrameLayout modalOverlay;
     private TextView menuSelectedVehicle;
     private TextView menuSelectedMap;
     private TextView menuSelectedMode;
+    private TextView menuMissionStatus;
     private TextView hudStats;
     private Handler hudHandler;
     private final Runnable hudRefreshTask = new Runnable() {
@@ -136,6 +143,9 @@ public final class MainActivity extends GameActivity {
             nativeSelectDriveMode(selectedDriveMode);
             bestDriftScore = getPreferences(MODE_PRIVATE).getInt("best_drift_score", 0);
             coinBalance = getPreferences(MODE_PRIVATE).getInt("coin_balance", 0);
+            missionMask = getPreferences(MODE_PRIVATE).getInt("mission_mask", 0) & MISSION_MASK_ALL;
+            missionRewardClaimed = getPreferences(MODE_PRIVATE)
+                    .getBoolean("mission_reward_claimed", false);
             musicSoundPercent = getPreferences(MODE_PRIVATE).getInt("music_volume", 72);
             gameSoundPercent = getPreferences(MODE_PRIVATE).getInt("game_volume", 88);
             fxaaEnabled = getPreferences(MODE_PRIVATE).getBoolean("fxaa_enabled", true);
@@ -240,6 +250,7 @@ public final class MainActivity extends GameActivity {
                         .putInt("coin_balance", coinBalance).apply();
             }
         }
+        updateMissionProgress(score, combo, speed);
 
         String detail;
         if (selectedDriveMode == 1) {
@@ -262,7 +273,35 @@ public final class MainActivity extends GameActivity {
         }
         hudStats.setText("SPD " + speed + " KM/H  •  " +
                 DRIVE_MODE_LABELS[selectedDriveMode] + "\n" + detail +
-                "\nBANK " + coinBalance + "  •  BEST " + bestDriftScore);
+                "\nMISSIONS " + Integer.bitCount(missionMask) + "/3  •  BANK " +
+                coinBalance + "  •  BEST " + bestDriftScore);
+    }
+
+    private void updateMissionProgress(int score, int combo, int speed) {
+        final int previousMask = missionMask;
+        if (score >= DRIFT_MISSION_TARGET) missionMask |= 0x01;
+        if (combo >= MISSION_COMBO_TARGET) missionMask |= 0x02;
+        if (speed >= MISSION_SPEED_TARGET_KPH) missionMask |= 0x04;
+        if (missionMask != previousMask) {
+            getPreferences(MODE_PRIVATE).edit()
+                    .putInt("mission_mask", missionMask).apply();
+            if (menuMissionStatus != null) {
+                menuMissionStatus.setText(missionButtonLabel());
+            }
+        }
+        if ((missionMask & MISSION_MASK_ALL) == MISSION_MASK_ALL &&
+            !missionRewardClaimed) {
+            missionRewardClaimed = true;
+            coinBalance += MISSION_REWARD_COINS;
+            getPreferences(MODE_PRIVATE).edit()
+                    .putInt("coin_balance", coinBalance)
+                    .putBoolean("mission_reward_claimed", true)
+                    .apply();
+        }
+    }
+
+    private String missionButtonLabel() {
+        return "MISSIONS  •  " + Integer.bitCount(missionMask) + "/3";
     }
 
     private TextView makeControl(String label, String description, String spriteFile) {
@@ -464,8 +503,58 @@ public final class MainActivity extends GameActivity {
         LinearLayout panel = modalPanel();
         if (panel == null) return;
         addPanelButton(panel, "RESUME", true, () -> closeModal(true));
+        addPanelButton(panel, missionButtonLabel(), false, this::showMissionsPanel);
         addPanelButton(panel, "SETTINGS", false, this::showSettingsPanel);
         addPanelButton(panel, "CLOSE", false, () -> closeModal(true));
+    }
+
+    private void showMissionsPanel() {
+        final boolean resumeAfterPanel = drivingStarted && !uiPaused;
+        stopHudUpdates();
+        if (drivingStarted) {
+            uiPaused = true;
+            nativeSetPaused(true);
+        }
+        createModalOverlay("DRIFT MISSIONS");
+        LinearLayout panel = modalPanel();
+        if (panel == null) return;
+
+        TextView wallet = new TextView(this);
+        wallet.setText("WALLET  •  " + coinBalance + " COINS");
+        wallet.setTextColor(Color.rgb(113, 215, 232));
+        wallet.setTextSize(12.0f);
+        wallet.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        wallet.setPadding(0, dp(12), 0, dp(8));
+        panel.addView(wallet);
+
+        addMissionLine(panel, 0x01, "DRIFT SCORE",
+                "Earn " + DRIFT_MISSION_TARGET + " drift points in a run.");
+        addMissionLine(panel, 0x02, "COMBO MASTER",
+                "Build a drift combo of x" + MISSION_COMBO_TARGET + ".");
+        addMissionLine(panel, 0x04, "TOP SPEED",
+                "Reach " + MISSION_SPEED_TARGET_KPH + " km/h.");
+        TextView reward = new TextView(this);
+        reward.setText((missionRewardClaimed ? "REWARD CLAIMED" :
+                "COMPLETE ALL 3  •  REWARD +" + MISSION_REWARD_COINS + " COINS"));
+        reward.setTextColor(Color.rgb(179, 204, 220));
+        reward.setTextSize(10.0f);
+        reward.setPadding(0, dp(10), 0, dp(4));
+        panel.addView(reward);
+        addPanelButton(panel, "CLOSE", true, () -> closeModal(resumeAfterPanel));
+    }
+
+    private void addMissionLine(LinearLayout panel, int bit, String title, String description) {
+        boolean complete = (missionMask & bit) != 0;
+        TextView line = new TextView(this);
+        line.setText((complete ? "✓  " : "○  ") + title + "\n" + description);
+        line.setTextColor(complete ? Color.rgb(112, 220, 192) : Color.rgb(220, 235, 246));
+        line.setTextSize(12.0f);
+        line.setPadding(dp(8), dp(8), dp(8), dp(8));
+        line.setBackground(makePanelBackground());
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(7);
+        panel.addView(line, params);
     }
 
     private void closeModal(boolean resumeGame) {
@@ -913,6 +1002,13 @@ public final class MainActivity extends GameActivity {
         panel.addView(chooseMode, chooseModeLayout);
         chooseMode.setOnClickListener(view -> showDriveModePicker());
 
+        menuMissionStatus = makeMenuButton(missionButtonLabel(), false);
+        LinearLayout.LayoutParams missionLayout = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
+        missionLayout.topMargin = dp(5);
+        panel.addView(menuMissionStatus, missionLayout);
+        menuMissionStatus.setOnClickListener(view -> showMissionsPanel());
+
         TextView start = makeMenuButton("MULAI BERKENDARA", true);
         LinearLayout.LayoutParams startLayout = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
@@ -1138,6 +1234,14 @@ public final class MainActivity extends GameActivity {
         decor.addView(modeButton, modeLayout);
         modeButton.setOnClickListener(view -> showDriveModePicker());
 
+        TextView missionButton = makeMenuButton(missionButtonLabel(), false);
+        missionButton.setTextSize(10.0f);
+        FrameLayout.LayoutParams missionLayout = new FrameLayout.LayoutParams(
+                dp(124), dp(32), Gravity.TOP | Gravity.START);
+        missionLayout.setMargins(dp(14), dp(132), 0, 0);
+        decor.addView(missionButton, missionLayout);
+        missionButton.setOnClickListener(view -> showMissionsPanel());
+
         hudStats = new TextView(this);
         hudStats.setTextColor(Color.rgb(180, 229, 243));
         hudStats.setTextSize(10.0f);
@@ -1145,7 +1249,7 @@ public final class MainActivity extends GameActivity {
         hudStats.setGravity(Gravity.END);
         hudStats.setShadowLayer(dp(2), 0.0f, 0.0f, Color.BLACK);
         FrameLayout.LayoutParams statsLayout = new FrameLayout.LayoutParams(
-                dp(220), dp(66), Gravity.TOP | Gravity.END);
+                dp(248), dp(82), Gravity.TOP | Gravity.END);
         statsLayout.setMargins(0, dp(56), dp(14), 0);
         decor.addView(hudStats, statsLayout);
         refreshDriveHud();
