@@ -1012,7 +1012,7 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
         glDeleteShader(computeShader);
     }
 
-    static const char* particleVertex = R"ND_PARTICLE_VERTEX(
+    static const char* particleVertex = R"ND_PV(
         #version 300 es
         layout(location=0) in vec4 aPositionLife;
         layout(location=1) in vec4 aVelocitySize;
@@ -1028,8 +1028,8 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
             vType = aEffectData.x;
             vSeed = aEffectData.y;
         }
-    )ND_PARTICLE_VERTEX";
-    static const char* particleFragment = R"ND_PARTICLE_FRAGMENT(
+    )ND_PV";
+    static const char* particleFragment = R"ND_PF(
         #version 300 es
         precision mediump float;
         in float vLife;
@@ -1064,7 +1064,7 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
                 outColor = vec4(0.54, 0.57, 0.60, alpha);
             }
         }
-    )ND_PARTICLE_FRAGMENT";
+    )ND_PF";
     const GLuint particleVs = compileShader(GL_VERTEX_SHADER, particleVertex);
     const GLuint particleFs = compileShader(GL_FRAGMENT_SHADER, particleFragment);
     if (particleVs != 0 && particleFs != 0) {

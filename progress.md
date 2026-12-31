@@ -161,3 +161,7 @@ Known asset substitution:
 
 - The first combined map/typed-particle build exposed ambiguous raw-string boundaries in the three new shader source literals. Each literal now uses a distinct C++ raw-string delimiter (`ND_COMPUTE`, `ND_PARTICLE_VERTEX`, `ND_PARTICLE_FRAGMENT`) to make the boundaries unambiguous.
 - The map and particle feature code is unchanged by this compile repair; rerun both Android ABI builds and package checks before starting Stage 3.
+
+
+### C++ raw-string delimiter length correction
+- Shortened the new particle shader delimiters to `ND_PV` and `ND_PF`; C++ raw-string delimiters are limited to 16 characters. The compute shader keeps the valid `ND_COMPUTE` delimiter.
