@@ -23,10 +23,7 @@ import com.google.androidgamesdk.GameActivity;
 import java.io.InputStream;
 
 public final class MainActivity extends GameActivity {
-    static {
-        System.loadLibrary("neondrift");
-    }
-
+    private boolean nativeLibraryLoaded;
     private boolean leftPressed;
     private boolean rightPressed;
     private boolean throttlePressed;
@@ -35,12 +32,33 @@ public final class MainActivity extends GameActivity {
 
     private static native void nativeSetControls(
             float throttle, float brake, float steering, float handbrake);
+    private static native void nativeSetCrashStagePath(String path);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Install before GameActivity's onCreate/native initialization.
+        CrashDiagnostics.installExceptionHandler(this);
+        CrashDiagnostics.writeStage(this, "java: MainActivity before native library load");
+        try {
+            System.loadLibrary("neondrift");
+            nativeLibraryLoaded = true;
+            nativeSetCrashStagePath(
+                    new java.io.File(getFilesDir(), "startup_stage.txt").getAbsolutePath());
+        } catch (LinkageError error) {
+            CrashDiagnostics.writeStage(this, "java: native library load or JNI setup failed");
+            throw error;
+        }
+        CrashDiagnostics.writeStage(this, "java: native library loaded; before GameActivity super.onCreate");
         super.onCreate(savedInstanceState);
+        CrashDiagnostics.writeStage(this, "java: GameActivity super.onCreate completed");
         addTouchControls();
         addCreditsEntry();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        CrashDiagnostics.writeStage(this, "java: Activity resumed");
     }
 
     @Override
@@ -49,6 +67,15 @@ public final class MainActivity extends GameActivity {
         brakePressed = handbrakePressed = false;
         sendControlState();
         super.onPause();
+        CrashDiagnostics.writeStage(this, "java: Activity paused");
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (isFinishing()) {
+            CrashDiagnostics.writeStage(this, "java: Activity finishing");
+        }
     }
 
     private int dp(float value) {
@@ -61,6 +88,7 @@ public final class MainActivity extends GameActivity {
     }
 
     private void sendControlState() {
+        if (!nativeLibraryLoaded) return;
         float steering = (rightPressed ? 1.0f : 0.0f) - (leftPressed ? 1.0f : 0.0f);
         nativeSetControls(throttlePressed ? 1.0f : 0.0f,
                 brakePressed ? 1.0f : 0.0f, steering,

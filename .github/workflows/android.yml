@@ -40,6 +40,40 @@ jobs:
       - name: Build debug APKs
         run: gradle --no-daemon :app:assembleDebug
 
+      - name: Verify GameActivity JNI export for both ABIs
+        shell: bash
+        run: |
+          NDK_ROOT="$ANDROID_HOME/ndk/29.0.14206865"
+          LLVM_NM="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          test -x "$LLVM_NM"
+          SYMBOL="Java_com_google_androidgamesdk_GameActivity_initializeNativeCode"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+
+          for ABI in arm64-v8a armeabi-v7a; do
+            FOUND_APK=""
+            for APK in app/build/outputs/apk/debug/*.apk; do
+              if unzip -Z1 "$APK" | grep -qx "lib/$ABI/libneondrift.so"; then
+                FOUND_APK="$APK"
+                break
+              fi
+            done
+            if [[ -z "$FOUND_APK" ]]; then
+              echo "::error::No APK contains lib/$ABI/libneondrift.so"
+              exit 1
+            fi
+
+            SO="$TMP_DIR/libneondrift-$ABI.so"
+            unzip -p "$FOUND_APK" "lib/$ABI/libneondrift.so" > "$SO"
+            echo "Checking exported $SYMBOL in $ABI ($FOUND_APK)"
+            if ! "$LLVM_NM" -D --defined-only "$SO" | awk -v symbol="$SYMBOL" '$NF == symbol { found=1 } END { exit !found }'; then
+              echo "::error::Missing exported JNI symbol $SYMBOL in $ABI"
+              "$LLVM_NM" -D "$SO" | grep -F "$SYMBOL" || true
+              exit 1
+            fi
+            echo "Verified exported $SYMBOL for $ABI"
+          done
+
       - name: Verify staged assets in every APK
         run: |
           shopt -s nullglob

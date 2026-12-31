@@ -10,9 +10,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(game-activity REQUIRED CONFIG)
 find_package(oboe REQUIRED CONFIG)
 
-# Keep GameActivity's native entry point in the final shared library.
+# Keep the exact GameActivity JNI bridge symbol available to Java at runtime.
+# The explicit export also makes the symbol visible in the shared object's
+# dynamic symbol table, which is checked in CI for both supported ABIs.
 set(CMAKE_SHARED_LINKER_FLAGS
-    "${CMAKE_SHARED_LINKER_FLAGS} -u GameActivity_onCreate"
+    "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-u,Java_com_google_androidgamesdk_GameActivity_initializeNativeCode -Wl,--export-dynamic-symbol=Java_com_google_androidgamesdk_GameActivity_initializeNativeCode"
 )
 
 add_library(neondrift SHARED

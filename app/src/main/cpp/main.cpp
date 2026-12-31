@@ -18,7 +18,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <fcntl.h>
+#include <string>
 #include <thread>
+#include <unistd.h>
 
 #define LOG_TAG "NeonDrift"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -32,6 +36,20 @@ std::atomic<float> gThrottle{0.0f};
 std::atomic<float> gBrake{0.0f};
 std::atomic<float> gSteering{0.0f};
 std::atomic<float> gHandbrake{0.0f};
+
+std::string gStartupStagePath;
+
+void writeStartupStage(const char* stage) {
+    if (gStartupStagePath.empty() || stage == nullptr) return;
+    const int fd = open(gStartupStagePath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) return;
+    const std::size_t length = std::strlen(stage);
+    const char newline = '\\n';
+    (void)write(fd, stage, length);
+    (void)write(fd, &newline, 1);
+    (void)fsync(fd);
+    (void)close(fd);
+}
 
 struct EglState {
     EGLDisplay display = EGL_NO_DISPLAY;
@@ -166,6 +184,9 @@ void mat4LookAt(const Vec3& eye, const Vec3& center,
 }
 
 GLuint compileShader(GLenum type, const char* source) {
+    writeStartupStage(type == GL_VERTEX_SHADER
+        ? "native: vertex shader compilation started"
+        : "native: fragment shader compilation started");
     const GLuint shader = glCreateShader(type);
     if (shader == 0) return 0;
     glShaderSource(shader, 1, &source, nullptr);
@@ -196,6 +217,7 @@ void releaseRenderer(RendererState& renderer) {
 }
 
 bool initializeRenderer(const ModelAsset& model, RendererState& renderer) {
+    writeStartupStage("native: renderer and shader initialization started");
     static const char* vertexSource = R"(
         #version 300 es
         layout(location = 0) in vec3 aPosition;
@@ -234,6 +256,7 @@ bool initializeRenderer(const ModelAsset& model, RendererState& renderer) {
     const GLuint vertexShader = compileShader(GL_VERTEX_SHADER, vertexSource);
     const GLuint fragmentShader = compileShader(GL_FRAGMENT_SHADER, fragmentSource);
     if (vertexShader == 0 || fragmentShader == 0) {
+        writeStartupStage("native: shader compilation failed");
         if (vertexShader != 0) glDeleteShader(vertexShader);
         if (fragmentShader != 0) glDeleteShader(fragmentShader);
         return false;
@@ -258,6 +281,7 @@ bool initializeRenderer(const ModelAsset& model, RendererState& renderer) {
         return false;
     }
 
+    writeStartupStage("native: shader program linked");
     renderer.viewProjectionLocation =
         glGetUniformLocation(renderer.program, "uViewProjection");
     renderer.modelLocation = glGetUniformLocation(renderer.program, "uModel");
@@ -314,6 +338,9 @@ bool initializeRenderer(const ModelAsset& model, RendererState& renderer) {
     renderer.ready = renderer.program != 0 &&
                      renderer.vertexBuffer != 0 &&
                      renderer.indexBuffer != 0;
+    writeStartupStage(renderer.ready
+        ? "native: renderer initialized"
+        : "native: renderer initialization incomplete");
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDisable(GL_CULL_FACE);
@@ -462,6 +489,7 @@ void destroyEgl(EglState& state) {
 }
 
 bool createEgl(ANativeWindow* window, EglState& state) {
+    writeStartupStage("native: EGL initialization started");
     if (window == nullptr) {
         LOGE("Cannot create EGL without a native window");
         return false;
@@ -535,6 +563,7 @@ bool createEgl(ANativeWindow* window, EglState& state) {
 
     const char* version = reinterpret_cast<const char*>(glGetString(GL_VERSION));
     LOGI("EGL initialized. OpenGL: %s", version ? version : "unknown");
+    writeStartupStage("native: EGL initialized");
     return true;
 }
 
@@ -576,15 +605,21 @@ void handleAppCommand(android_app* app, std::int32_t command) {
 } // namespace
 
 extern "C" void android_main(android_app* app) {
+    writeStartupStage("native: android_main entered");
     EngineState engine;
     app->userData = &engine;
     app->onAppCmd = handleAppCommand;
 
     AAssetManager* assets =
         app->activity != nullptr ? app->activity->assetManager : nullptr;
+    writeStartupStage("native: model loading started");
     const bool modelLoaded =
         loadGlbModel(assets, "models/hatchback-sports.glb", engine.playerCar);
+    writeStartupStage(modelLoaded
+        ? "native: model loading completed"
+        : "native: model loading completed with fallback");
 
+    writeStartupStage("native: audio asset loading started");
     AudioAssetMap audioMap;
     (void)loadAudioAssetMap(assets, "audio/audio_map.json", audioMap);
 
@@ -639,7 +674,9 @@ extern "C" void android_main(android_app* app) {
     engine.audio.setEngineSpeed(0.0f);
     engine.audio.setSkidAmount(0.0f);
     engine.audio.setPaused(true);
+    writeStartupStage("native: audio output starting");
     const bool audioOutputStarted = engine.audio.start();
+    writeStartupStage("native: audio initialization completed");
 
     LOGI("Asset startup: model=%s vertices=%zu parts=%zu texture=%s (%dx%d), engine=%d/6, skid=%s, menu=%s, drift=%s, race_cues=%d/6, sfx_bank=%s, oboe=%s",
          modelLoaded ? "Kenney hatchback-sports GLB" : "primitive fallback",
@@ -656,6 +693,7 @@ extern "C" void android_main(android_app* app) {
          sfxBankAvailable ? "available/not autoplayed" : "missing",
          audioOutputStarted ? "started" : "silent");
 
+    writeStartupStage("native: startup completed; entering game loop");
     auto previousFrame = std::chrono::steady_clock::now();
     while (app->destroyRequested == 0) {
         int events = 0;
@@ -674,10 +712,12 @@ extern "C" void android_main(android_app* app) {
 
         if (engine.egl.context == EGL_NO_CONTEXT) {
             if (!createEgl(app->window, engine.egl)) {
+                writeStartupStage("native: EGL initialization failed");
                 std::this_thread::sleep_for(std::chrono::milliseconds(150));
                 continue;
             }
             if (!initializeRenderer(engine.playerCar, engine.renderer)) {
+                writeStartupStage("native: shader or renderer initialization failed");
                 LOGE("Vehicle renderer initialization failed; clear-only fallback active");
             }
         }
@@ -709,6 +749,7 @@ extern "C" void android_main(android_app* app) {
     releaseRenderer(engine.renderer);
     destroyEgl(engine.egl);
     app->userData = nullptr;
+    writeStartupStage("native: clean shutdown");
     LOGI("NeonDrift native loop stopped");
 }
 
@@ -724,4 +765,15 @@ Java_com_drezz_neondrift_MainActivity_nativeSetControls(
                     std::memory_order_relaxed);
     gHandbrake.store(std::max(0.0f, std::min(1.0f, handbrake)),
                      std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_drezz_neondrift_MainActivity_nativeSetCrashStagePath(
+    JNIEnv* env, jclass, jstring path) {
+    if (env == nullptr || path == nullptr) return;
+    const char* utfPath = env->GetStringUTFChars(path, nullptr);
+    if (utfPath == nullptr) return;
+    gStartupStagePath.assign(utfPath);
+    env->ReleaseStringUTFChars(path, utfPath);
+    writeStartupStage("native: library loaded; awaiting android_main");
 }
