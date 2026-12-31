@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "runtime_base": "audio/",
+  "engine_layers": [
+    { "file": "engine/loop_0.wav", "speed_min": 0.00, "speed_max": 0.20, "role": "lowest_rpm" },
+    { "file": "engine/loop_1.wav", "speed_min": 0.20, "speed_max": 0.40, "role": "low_rpm" },
+    { "file": "engine/loop_2.wav", "speed_min": 0.40, "speed_max": 0.60, "role": "mid_rpm" },
+    { "file": "engine/loop_3.wav", "speed_min": 0.60, "speed_max": 0.80, "role": "high_rpm" },
+    { "file": "engine/loop_4.wav", "speed_min": 0.80, "speed_max": 0.94, "role": "very_high_rpm" },
+    { "file": "engine/loop_5.wav", "speed_min": 0.94, "speed_max": 1.00, "role": "maximum_rpm" }
+  ],
+  "tire_skid_loop": "sfx/tires_squal_loop.wav",
+  "unassigned_audio": {
+    "file": "unclassified/sfx_kart_game.mp3",
+    "autoplay": false,
+    "reason": "The file is about 81.9 seconds long and its audible contents have not been verified. Assign it to a sound event after auditioning it."
+  },
+  "formats": ["wav", "mp3", "ogg"],
+  "missing_asset_behavior": "log_warning_and_continue_silent"
+}
