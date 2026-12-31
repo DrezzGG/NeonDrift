@@ -184,8 +184,6 @@ void handleAppCommand(android_app* app, std::int32_t command) {
 } // namespace
 
 extern "C" void android_main(android_app* app) {
-    app_dummy();
-
     EngineState engine;
     app->userData = &engine;
     app->onAppCmd = handleAppCommand;
