@@ -64,6 +64,24 @@ if [[ -f "$KENNEY_ZIP" ]]; then
         printf 'texture_output=models/Textures/colormap.png\n'
     } | tee "$MODEL_DIR/source_manifest.txt"
     echo "Kenney hatchback-sports GLB and colormap staged unchanged."
+    python3 - "$MODEL_DIR/hatchback-sports.glb" <<'PY'
+import json, struct, sys
+path = sys.argv[1]
+with open(path, "rb") as f:
+    data = f.read()
+if len(data) < 20 or data[:4] != b"glTF":
+    raise SystemExit("Invalid GLB header")
+length, chunk_type = struct.unpack_from("<II", data, 12)
+if chunk_type != 0x4E4F534A or 20 + length > len(data):
+    raise SystemExit("GLB JSON chunk missing or invalid")
+doc = json.loads(data[20:20+length].decode("utf-8"))
+for image in doc.get("images", []):
+    print("GLB image:", image.get("uri", "(embedded)"), image.get("mimeType", ""))
+for mesh in doc.get("meshes", []):
+    for primitive in mesh.get("primitives", []):
+        print("GLB primitive attributes:", ",".join(primitive.get("attributes", {}).keys()),
+              "material:", primitive.get("material", "(default)"))
+PY
 else
     echo "::warning::kenney_car-kit.zip missing; using legacy player model fallback if present."
     PLAYER_MODEL="$MODEL_DIR/player_car.glb"
@@ -90,6 +108,8 @@ if [[ -f "$CONTROLS_ZIP" ]]; then
     unzip -oq "$CONTROLS_ZIP" -d "$CONTROLS_DIR"
     find "$CONTROLS_DIR" -type f -printf '%P\n' | sort > "$CONTROLS_MANIFEST"
     echo "Mobile controls staged: $(wc -l < "$CONTROLS_MANIFEST") files"
+    echo "--- Mobile-control image assets (first 120) ---"
+    grep -Ei '\\.(png|webp|jpe?g)
     while IFS= read -r doc; do
         case "${doc,,}" in
             *.txt|*.md|*license*|*readme*)
@@ -125,7 +145,73 @@ if [[ -f "$RACE_ZIP" ]]; then
         return 1
     }
     stage_race_cue() {
-        local cue="$1" pattern="$2" destination="$AUDIO_DIR/race_events/$cue.mp3" selected
+        local cue="$1"
+        local pattern="$2"
+        local destination="$AUDIO_DIR/race_events/$cue.mp3"
+        local selected
+        selected="$(choose_entry "$pattern" || true)"
+        if [[ -n "$selected" ]]; then
+            unzip -p "$RACE_ZIP" "$selected" > "$destination"
+            USED_ENTRIES+=("$selected")
+            printf '%s <- %s\n' "$cue" "$selected" | tee -a "$RACE_MANIFEST"
+        else
+            rm -f "$destination"
+            printf '%s <- NOT FOUND (silent fallback)\n' "$cue" | tee -a "$RACE_MANIFEST"
+        fi
+    }
+    stage_race_cue "course_intro" "course.intro"
+    stage_race_cue "start" "start.grid"
+    stage_race_cue "countdown" "countdown"
+    stage_race_cue "final_lap" "final.lap"
+    stage_race_cue "finish" "race.finish.best"
+    stage_race_cue "finish_good" "race.finish.good"
+    stage_race_cue "finish_bad" "race.finish.bad"
+else
+    echo "::warning::Race jingle ZIP not found; race-event cues stay silent"
+    printf 'Race event archive missing; all cues silent.\n' > "$RACE_MANIFEST"
+fi
+
+echo "Asset staging complete."
+ "$CONTROLS_MANIFEST" | head -n 120 || true
+    while IFS= read -r doc; do
+        case "${doc,,}" in
+            *.txt|*.md|*license*|*readme*)
+                echo "--- mobile-controls metadata: $doc ---"
+                sed -n '1,120p' "$CONTROLS_DIR/$doc" || true
+                ;;
+        esac
+    done < "$CONTROLS_MANIFEST"
+else
+    echo "::warning::mobile-controls-1.0.zip not found; touch controls will use drawn fallback buttons."
+fi
+
+# Extract the named race-event cues by original archive filename.
+RACE_ZIP="$ROOT/mp3_racing_game_finish_jingle.zip"
+RACE_MANIFEST="$AUDIO_DIR/race_events/manifest.txt"
+: > "$RACE_MANIFEST"
+if [[ -f "$RACE_ZIP" ]]; then
+    ZIP_ENTRIES="$(unzip -Z1 "$RACE_ZIP")"
+    declare -a USED_ENTRIES=()
+    choose_entry() {
+        local pattern="$1"
+        local entry base lower used
+        while IFS= read -r entry; do
+            [[ "${entry,,}" == *.mp3 ]] || continue
+            [[ "$entry" != /* && "/$entry/" != *"/../"* ]] || continue
+            base="${entry##*/}"
+            lower="${base,,}"
+            used=0
+            for item in "${USED_ENTRIES[@]}"; do [[ "$item" == "$entry" ]] && used=1; done
+            [[ "$used" -eq 0 ]] || continue
+            if [[ "$lower" =~ $pattern ]]; then printf '%s' "$entry"; return 0; fi
+        done <<< "$ZIP_ENTRIES"
+        return 1
+    }
+    stage_race_cue() {
+        local cue="$1"
+        local pattern="$2"
+        local destination="$AUDIO_DIR/race_events/$cue.mp3"
+        local selected
         selected="$(choose_entry "$pattern" || true)"
         if [[ -n "$selected" ]]; then
             unzip -p "$RACE_ZIP" "$selected" > "$destination"
