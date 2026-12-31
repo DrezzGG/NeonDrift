@@ -2,6 +2,7 @@
 
 Last updated: 2026-12-31
 Working branch: `audio`
+Verified HEAD at last update: `043b9edfde935ca7e20cb71662faf930bad112bc`
 
 ## Current scope
 
