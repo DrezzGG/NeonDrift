@@ -994,7 +994,6 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
                 particles[i].positionLife.w -= dt;
             }
         )";
-        )";
         const GLuint computeShader = glCreateShader(GL_COMPUTE_SHADER);
         glShaderSource(computeShader, 1, &computeSource, nullptr);
         glCompileShader(computeShader);
@@ -1065,7 +1064,6 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
                 outColor = vec4(0.54, 0.57, 0.60, alpha);
             }
         }
-    )";
     )";
     const GLuint particleVs = compileShader(GL_VERTEX_SHADER, particleVertex);
     const GLuint particleFs = compileShader(GL_FRAGMENT_SHADER, particleFragment);

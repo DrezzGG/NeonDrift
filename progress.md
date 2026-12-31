@@ -149,3 +149,9 @@ Selected assets are staged under app/src/main/assets/citykit/: commercial buildi
 Known asset substitution:
 - The provided City Kit archives do not contain a dedicated drift-parking map. The available Roads Kit roundabout tile is used as the first drift-practice pad.
 - The city is an initial deterministic block assembled from kit pieces, not yet a fully infinite seeded city generator. NPC traffic and dynamic prop physics are later roadmap stages.
+
+
+## Stage 2C build-gate repair — 2026-12-31
+- CI run #97 reached native compilation and failed because two extra raw-string closing delimiters were introduced while merging the latest particle compute and draw shader blocks into the map runtime. The City Kit staging step had already passed.
+- Removed only the duplicate delimiters; shader contents, map logic, typed 256-particle smoke/dust/spark logic, and existing runtime features remain unchanged.
+- A corrected build gate is required before Stage 3 work begins.

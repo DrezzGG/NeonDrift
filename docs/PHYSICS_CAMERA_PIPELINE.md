@@ -107,3 +107,7 @@ The root assetpack ZIP contains four nested Kenney City Kit packs. A small subse
 - The asset-pipeline baseline is green on CI run #95: both Android ABI APKs built, JNI exports were found, and all staged City Kit files passed the package checks.
 - The combined map runtime and 256-particle smoke/dust/spark update require a new build gate after commit.
 - A green CI run validates compilation and package contents only. It does not prove visual scale, road alignment, handling feel, prop collision accuracy, GPU memory use, or performance on a physical phone.
+
+
+### Stage 2C build gate repair
+- The first combined runtime build exposed duplicate raw-string closing delimiters around the GLES compute and particle fragment shader literals. The duplicate delimiters are removed without changing shader source or map/effects logic. CI run #97 failed at C++ compilation; rerun is required.
