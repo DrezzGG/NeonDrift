@@ -1,16 +1,15 @@
 package com.drezz.neondrift;
 
-import android.app.AlertDialog;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.content.res.ColorStateList;
 import android.os.Bundle;
-import android.text.method.LinkMovementMethod;
-import android.text.util.Linkify;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -53,6 +52,9 @@ public final class MainActivity extends GameActivity {
     private boolean msaaEnabled;
     private int shadowQuality = 1;
     private boolean sgsrEnabled;
+    private int controlMode; // 0 = directional buttons, 1 = analog steering stick.
+    private float analogSteering;
+    private FrameLayout controlOverlay;
     private int musicSoundPercent = 72;
     private int gameSoundPercent = 88;
     private float cameraOffsetX;
@@ -97,6 +99,8 @@ public final class MainActivity extends GameActivity {
             shadowQuality = getPreferences(MODE_PRIVATE).getInt("shadow_quality", 1);
             shadowQuality = Math.max(0, Math.min(2, shadowQuality));
             sgsrEnabled = getPreferences(MODE_PRIVATE).getBoolean("sgsr_enabled", false);
+            controlMode = getPreferences(MODE_PRIVATE).getInt("control_mode", 0);
+            controlMode = Math.max(0, Math.min(1, controlMode));
             nativeSetAudioVolumes(musicSoundPercent / 100.0f, gameSoundPercent / 100.0f);
             nativeSetGraphicsOptions(fxaaEnabled, msaaEnabled);
             nativeSetVisualOptions(shadowQuality, sgsrEnabled);
@@ -121,6 +125,7 @@ public final class MainActivity extends GameActivity {
     protected void onPause() {
         leftPressed = rightPressed = throttlePressed = false;
         brakePressed = handbrakePressed = false;
+        analogSteering = 0.0f;
         sendControlState();
         if (nativeLibraryLoaded) nativeSetPaused(true);
         super.onPause();
@@ -146,7 +151,10 @@ public final class MainActivity extends GameActivity {
 
     private void sendControlState() {
         if (!nativeLibraryLoaded) return;
-        float steering = (rightPressed ? 1.0f : 0.0f) - (leftPressed ? 1.0f : 0.0f);
+        // Positive steering follows the left-turn convention used by the player controls.
+        float steering = controlMode == 1
+                ? -analogSteering
+                : (leftPressed ? 1.0f : 0.0f) - (rightPressed ? 1.0f : 0.0f);
         nativeSetControls(throttlePressed ? 1.0f : 0.0f,
                 brakePressed ? 1.0f : 0.0f, steering,
                 handbrakePressed ? 1.0f : 0.0f);
@@ -156,45 +164,46 @@ public final class MainActivity extends GameActivity {
         TextView button = new TextView(this);
         button.setText(label);
         button.setTextColor(Color.WHITE);
-        button.setTextSize(12.0f);
+        button.setTextSize(8.0f);
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         button.setGravity(Gravity.CENTER);
-        button.setPadding(dp(5), dp(5), dp(5), dp(5));
+        button.setPadding(dp(2), dp(2), dp(2), dp(2));
         button.setContentDescription(description);
         button.setClickable(true);
         button.setFocusable(true);
         button.setElevation(dp(7));
 
+        // Keep the mobile PNG crisp and large inside its touch target.
         boolean spriteLoaded = false;
         if (spriteFile != null) {
             String spritePath = "ui/mobile_controls/Sprites/Style F/Default/" + spriteFile;
             try (InputStream input = getAssets().open(spritePath)) {
-                Bitmap bitmap = BitmapFactory.decodeStream(input);
+                BitmapFactory.Options options = new BitmapFactory.Options();
+                options.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                options.inScaled = false;
+                Bitmap bitmap = BitmapFactory.decodeStream(input, null, options);
                 if (bitmap != null) {
-                    int iconSize = dp(48);
+                    int iconSize = dp(64);
                     Bitmap scaled = Bitmap.createScaledBitmap(
                             bitmap, iconSize, iconSize, true);
                     if (scaled != bitmap) bitmap.recycle();
                     BitmapDrawable icon = new BitmapDrawable(getResources(), scaled);
                     icon.setFilterBitmap(true);
                     button.setCompoundDrawablesWithIntrinsicBounds(null, icon, null, null);
-                    button.setCompoundDrawablePadding(dp(1));
-                    button.setTextSize(9.0f);
-                    button.setBackgroundColor(Color.TRANSPARENT);
+                    button.setCompoundDrawablePadding(0);
                     spriteLoaded = true;
                 }
             } catch (Exception ignored) {
-                // Keep the labeled fallback control if the source sprite is unavailable.
+                // A labeled fallback stays usable if an optional PNG is missing.
             }
         }
 
-        if (!spriteLoaded) {
-            GradientDrawable background = new GradientDrawable();
-            background.setShape(GradientDrawable.OVAL);
-            background.setColor(Color.argb(150, 7, 17, 38));
-            background.setStroke(dp(2), Color.argb(220, 104, 194, 255));
-            button.setBackground(background);
-        }
+        GradientDrawable background = new GradientDrawable();
+        background.setShape(GradientDrawable.OVAL);
+        background.setColor(spriteLoaded
+                ? Color.argb(62, 7, 17, 38) : Color.argb(164, 7, 17, 38));
+        background.setStroke(dp(1), Color.argb(175, 104, 194, 255));
+        button.setBackground(background);
         return button;
     }
 
@@ -203,7 +212,7 @@ public final class MainActivity extends GameActivity {
                                 int right, int bottom, Runnable setPressed,
                                 Runnable clearPressed) {
         TextView button = makeControl(label, description, spriteFile);
-        FrameLayout.LayoutParams layout = new FrameLayout.LayoutParams(dp(72), dp(72), gravity);
+        FrameLayout.LayoutParams layout = new FrameLayout.LayoutParams(dp(86), dp(86), gravity);
         layout.setMargins(dp(left), dp(top), dp(right), dp(bottom));
         decor.addView(button, layout);
         button.setOnTouchListener((view, event) -> {
@@ -248,8 +257,8 @@ public final class MainActivity extends GameActivity {
                     cameraLastX = currentX;
                     cameraLastY = currentY;
                     // Panning only changes world X/Z. Camera elevation (Y) is native-locked.
-                    cameraOffsetX = Math.max(-10.0f, Math.min(10.0f, cameraOffsetX - dx * 0.025f));
-                    cameraOffsetZ = Math.max(-10.0f, Math.min(10.0f, cameraOffsetZ + dy * 0.025f));
+                    cameraOffsetX = Math.max(-5.0f, Math.min(5.0f, cameraOffsetX - dx * 0.010f));
+                    cameraOffsetZ = Math.max(-5.0f, Math.min(5.0f, cameraOffsetZ + dy * 0.010f));
                     nativeSetCameraOffset(cameraOffsetX, cameraOffsetZ);
                     return true;
                 case MotionEvent.ACTION_UP:
@@ -348,6 +357,7 @@ public final class MainActivity extends GameActivity {
         if (drivingStarted) {
             uiPaused = !resumeGame;
             nativeSetPaused(!resumeGame);
+            if (resumeGame) addTouchControls();
         }
     }
 
@@ -358,6 +368,7 @@ public final class MainActivity extends GameActivity {
         addVolumeSetting(panel, "MUSIC SOUND", musicSoundPercent, true);
         addVolumeSetting(panel, "GAME SOUND", gameSoundPercent, false);
         addShadowQualitySetting(panel);
+        addControlModeSetting(panel);
 
         CheckBox fxaa = new CheckBox(this);
         fxaa.setText("FXAA  •  EDGE SMOOTHING");
@@ -410,6 +421,54 @@ public final class MainActivity extends GameActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         addPanelButton(panel, "BACK", true, this::showPauseMenu);
+    }
+
+    private void addControlModeSetting(LinearLayout panel) {
+        TextView label = new TextView(this);
+        label.setText("DRIVING CONTROL");
+        label.setTextColor(Color.rgb(217, 234, 246));
+        label.setTextSize(12.0f);
+        label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        labelParams.topMargin = dp(13);
+        panel.addView(label, labelParams);
+
+        LinearLayout choices = new LinearLayout(this);
+        choices.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
+        rowParams.topMargin = dp(5);
+        panel.addView(choices, rowParams);
+        String[] names = {"BUTTON MODE", "ANALOG MODE"};
+        for (int mode = 0; mode < names.length; ++mode) {
+            final int value = mode;
+            TextView option = makeMenuButton(names[mode], controlMode == mode);
+            option.setTextSize(10.0f);
+            LinearLayout.LayoutParams optionParams = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f);
+            optionParams.setMargins(dp(2), 0, dp(2), 0);
+            choices.addView(option, optionParams);
+            option.setOnClickListener(view -> {
+                controlMode = value;
+                getPreferences(MODE_PRIVATE).edit()
+                        .putInt("control_mode", controlMode).apply();
+                leftPressed = rightPressed = false;
+                analogSteering = 0.0f;
+                sendControlState();
+                showSettingsPanel();
+            });
+        }
+        TextView hint = new TextView(this);
+        hint.setText(controlMode == 0
+                ? "Tap and hold left/right arrows to steer."
+                : "Drag the left stick sideways to steer; gas and brake stay on the right.");
+        hint.setTextColor(Color.rgb(142, 171, 190));
+        hint.setTextSize(10.0f);
+        LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hintParams.topMargin = dp(3);
+        panel.addView(hint, hintParams);
     }
 
     private void addShadowQualitySetting(LinearLayout panel) {
@@ -486,21 +545,117 @@ public final class MainActivity extends GameActivity {
         if (!(root instanceof FrameLayout)) return;
         FrameLayout decor = (FrameLayout) root;
 
-        addTouchButton(decor, "◀", "Steer left",
-                "direction_left.png", Gravity.BOTTOM | Gravity.START,
-                22, 0, 0, 24, () -> leftPressed = true, () -> leftPressed = false);
-        addTouchButton(decor, "▶", "Steer right",
-                "direction_right.png", Gravity.BOTTOM | Gravity.START,
-                102, 0, 0, 24, () -> rightPressed = true, () -> rightPressed = false);
-        addTouchButton(decor, "GAS", "Accelerate",
+        if (controlOverlay != null && controlOverlay.getParent() instanceof ViewGroup) {
+            ((ViewGroup) controlOverlay.getParent()).removeView(controlOverlay);
+        }
+        controlOverlay = new FrameLayout(this);
+        controlOverlay.setClipChildren(false);
+        controlOverlay.setClipToPadding(false);
+        decor.addView(controlOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        if (controlMode == 0) {
+            addTouchButton(controlOverlay, "", "Steer left",
+                    "direction_left.png", Gravity.BOTTOM | Gravity.START,
+                    14, 0, 0, 18, () -> leftPressed = true, () -> leftPressed = false);
+            addTouchButton(controlOverlay, "", "Steer right",
+                    "direction_right.png", Gravity.BOTTOM | Gravity.START,
+                    106, 0, 0, 18, () -> rightPressed = true, () -> rightPressed = false);
+        } else {
+            addAnalogStick(controlOverlay);
+        }
+
+        addTouchButton(controlOverlay, "GAS", "Accelerate",
                 "button_circle.png", Gravity.BOTTOM | Gravity.END,
-                0, 0, 22, 24, () -> throttlePressed = true, () -> throttlePressed = false);
-        addTouchButton(decor, "BRK", "Brake",
+                0, 0, 14, 18, () -> throttlePressed = true, () -> throttlePressed = false);
+        addTouchButton(controlOverlay, "BRK", "Brake",
                 "button_square.png", Gravity.BOTTOM | Gravity.END,
-                0, 0, 102, 24, () -> brakePressed = true, () -> brakePressed = false);
-        addTouchButton(decor, "DRIFT", "Handbrake and drift",
+                0, 0, 106, 18, () -> brakePressed = true, () -> brakePressed = false);
+        addTouchButton(controlOverlay, "DRIFT", "Handbrake and drift",
                 "button_hexagon.png", Gravity.BOTTOM | Gravity.END,
-                0, 0, 62, 106, () -> handbrakePressed = true, () -> handbrakePressed = false);
+                0, 0, 60, 108, () -> handbrakePressed = true, () -> handbrakePressed = false);
+    }
+
+    private void addAnalogStick(FrameLayout overlay) {
+        AnalogStickView stick = new AnalogStickView();
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                dp(150), dp(150), Gravity.BOTTOM | Gravity.START);
+        params.setMargins(dp(12), 0, 0, dp(10));
+        overlay.addView(stick, params);
+    }
+
+    private final class AnalogStickView extends View {
+        private final Paint basePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint knobPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint highlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private float axisX;
+        private float axisY;
+
+        AnalogStickView() {
+            super(MainActivity.this);
+            setContentDescription("Analog steering stick");
+            setClickable(true);
+            basePaint.setColor(Color.argb(96, 7, 17, 38));
+            ringPaint.setColor(Color.argb(190, 104, 194, 255));
+            ringPaint.setStyle(Paint.Style.STROKE);
+            ringPaint.setStrokeWidth(dp(2));
+            knobPaint.setColor(Color.argb(192, 31, 143, 184));
+            highlightPaint.setColor(Color.argb(170, 225, 246, 255));
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float cx = getWidth() * 0.5f;
+            float cy = getHeight() * 0.5f;
+            float radius = Math.min(getWidth(), getHeight()) * 0.42f;
+            canvas.drawCircle(cx, cy, radius, basePaint);
+            canvas.drawCircle(cx, cy, radius, ringPaint);
+            canvas.drawCircle(cx, cy, radius * 0.66f, ringPaint);
+            float knobX = cx + axisX * radius * 0.56f;
+            float knobY = cy + axisY * radius * 0.56f;
+            canvas.drawCircle(knobX, knobY, radius * 0.34f, knobPaint);
+            canvas.drawCircle(knobX - radius * 0.07f, knobY - radius * 0.08f,
+                    radius * 0.18f, highlightPaint);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            float cx = getWidth() * 0.5f;
+            float cy = getHeight() * 0.5f;
+            float radius = Math.max(1.0f, Math.min(getWidth(), getHeight()) * 0.42f);
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                case MotionEvent.ACTION_MOVE:
+                case MotionEvent.ACTION_POINTER_DOWN: {
+                    float dx = event.getX() - cx;
+                    float dy = event.getY() - cy;
+                    float length = (float) Math.sqrt(dx * dx + dy * dy);
+                    if (length > radius) {
+                        dx *= radius / length;
+                        dy *= radius / length;
+                    }
+                    axisX = dx / radius;
+                    axisY = dy / radius;
+                    float amount = Math.abs(axisX);
+                    analogSteering = amount < 0.08f ? 0.0f
+                            : Math.signum(axisX) * Math.min(1.0f, (amount - 0.08f) / 0.92f);
+                    sendControlState();
+                    invalidate();
+                    return true;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                case MotionEvent.ACTION_POINTER_UP:
+                    axisX = axisY = analogSteering = 0.0f;
+                    sendControlState();
+                    invalidate();
+                    return true;
+                default:
+                    return true;
+            }
+        }
     }
 
     private TextView makeMenuButton(String label, boolean primary) {
@@ -586,17 +741,6 @@ public final class MainActivity extends GameActivity {
         panel.addView(start, startLayout);
         start.setOnClickListener(view -> startDriving());
 
-        TextView credits = new TextView(this);
-        credits.setText("CREDITS  •  BUILD 0.1");
-        credits.setTextColor(Color.rgb(128, 141, 158));
-        credits.setTextSize(10.0f);
-        credits.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams creditsLayout = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(22));
-        creditsLayout.topMargin = dp(0);
-        panel.addView(credits, creditsLayout);
-        credits.setOnClickListener(view -> showCredits());
-
         FrameLayout.LayoutParams panelLayout = new FrameLayout.LayoutParams(
                 dp(380), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
         panelLayout.setMargins(dp(18), dp(14), dp(18), dp(14));
@@ -670,7 +814,6 @@ public final class MainActivity extends GameActivity {
         addCameraDragArea();
         addTouchControls();
         addDriveHud();
-        addCreditsEntry();
     }
 
     private void addDriveHud() {
@@ -694,79 +837,4 @@ public final class MainActivity extends GameActivity {
         pauseButton.setOnClickListener(view -> showPauseMenu());
     }
 
-    private void addCreditsEntry() {
-        ViewGroup decor = decorGroup();
-        if (decor == null) return;
-
-        TextView button = new TextView(this);
-        button.setText("CREDITS");
-        button.setTextColor(Color.WHITE);
-        button.setTextSize(12.0f);
-        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        button.setGravity(Gravity.CENTER);
-        button.setPadding(dp(14), dp(8), dp(14), dp(8));
-        button.setClickable(true);
-        button.setFocusable(true);
-        button.setElevation(dp(8));
-
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(Color.argb(226, 8, 18, 42));
-        background.setCornerRadius(dp(10));
-        background.setStroke(dp(1), Color.argb(210, 95, 181, 255));
-        button.setBackground(background);
-
-        FrameLayout.LayoutParams layout = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(40), Gravity.TOP | Gravity.END);
-        layout.setMargins(0, dp(14), dp(14), 0);
-        decor.addView(button, layout);
-        button.setOnClickListener(view -> showCredits());
-    }
-
-    private void showCredits() {
-        String message =
-                "NEONDRIFT — CREDITS & LICENSES\n\n" +
-                "CAR TIRE SQUEAL / SKID\n" +
-                "“Car tire squeal skid loop” by audible-edge (Tom Haigh).\n" +
-                "OpenGameArt.org: https://opengameart.org/content/car-tire-squeal-skid-loop\n" +
-                "License: Creative Commons Attribution 3.0 (CC-BY 3.0):\n" +
-                "https://creativecommons.org/licenses/by/3.0/\n" +
-                "Original WAV used unchanged.\n\n" +
-                "LOW POLY RACE TRACK\n" +
-                "“Low poly race track” by elhayel77, Sketchfab.\n" +
-                "https://sketchfab.com/3d-models/low-poly-race-track-d672faf6f9674ca1833921dba1984a9c\n" +
-                "License: Creative Commons Attribution 4.0 International (CC BY 4.0).\n\n" +
-                "SUPERTUXKART SOUND EFFECT SOURCE BANK\n" +
-                "Uploaded by Scribe — OpenGameArt.org — CC0.\n" +
-                "https://opengameart.org/content/supertuxkart-sound-effects\n" +
-                "The source bank is packaged unchanged and is not auto-played as one sound.\n\n" +
-                "KENNEY CAR KIT 3.1\n" +
-                "25 vehicle GLB models and their shared colormap — CC0 1.0 Universal.\n" +
-                "https://kenney.nl/\n\n" +
-                "KENNEY MOBILE CONTROLS 1.0\n" +
-                "Touch-control images — CC0 1.0 Universal.\n" +
-                "https://kenney.nl/\n\n" +
-                "ENGINE SOUND LOOPS\n" +
-                "domasx2 — Racing Car Engine Sound Loops — CC0.\n" +
-                "https://opengameart.org/content/racing-car-engine-sound-loops\n\n" +
-                "MENU / DRIFT MUSIC & RACE JINGLES\n" +
-                "MintoDog — OpenGameArt.org — CC0. Original MP3 tracks and extracted jingle members are not re-encoded or cut.";
-        TextView text = new TextView(this);
-        text.setText(message);
-        text.setTextColor(Color.WHITE);
-        text.setTextSize(14.0f);
-        text.setPadding(dp(20), dp(16), dp(20), dp(16));
-        Linkify.addLinks(text, Linkify.WEB_URLS);
-        text.setMovementMethod(LinkMovementMethod.getInstance());
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(false);
-        scroll.addView(text);
-
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Credits")
-                .setView(scroll)
-                .setPositiveButton("Close", null)
-                .create();
-        dialog.show();
-    }
 }
