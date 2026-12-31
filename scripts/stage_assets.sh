@@ -14,19 +14,20 @@ copy_optional() {
     if [[ -f "$ROOT/$source" ]]; then
         mkdir -p "$(dirname "$destination")"
         cp "$ROOT/$source" "$destination"
-        echo "Staged audio: $source -> $destination"
+        echo "Staged verified audio: $source -> $destination"
     else
-        echo "::warning::Optional audio file not found: $source (runtime remains silent for this slot)"
+        echo "::warning::Optional verified audio file not found: $source (runtime remains silent for this slot)"
     fi
 }
 
-# Keep user-uploaded originals at the repository root. These are copied into
-# Android's asset bundle only for the build; nothing in the repository is moved.
+# Remove unverified files that may have been copied by older versions of this
+# script. They must not leak into release APKs from stale asset directories.
+rm -f "$AUDIO_DIR/sfx/tires_squal_loop.wav" "$AUDIO_DIR/unclassified/sfx_kart_game.mp3"
+
+# Only the six CC0 engine loops have verified redistribution terms.
 for index in 0 1 2 3 4 5; do
     copy_optional "loop_${index}.wav" "$AUDIO_DIR/engine/loop_${index}.wav"
 done
-copy_optional "tires_squal_loop.wav" "$AUDIO_DIR/sfx/tires_squal_loop.wav"
-copy_optional "sfx kart game.mp3" "$AUDIO_DIR/unclassified/sfx_kart_game.mp3"
 
 # Prefer an explicitly supplied model. Otherwise extract only the selected
 # hatchback model from the Kenney Car Kit archive, if it has been uploaded.
@@ -48,4 +49,4 @@ else
     echo "::warning::kenney_car-kit.zip not found at repository root; primitive vehicle fallback will be used"
 fi
 
-echo "Asset staging complete. Missing optional assets do not fail the build."
+echo "Asset staging complete. Unverified audio is excluded; missing optional assets do not fail the build."
