@@ -289,18 +289,6 @@ bool loadGlbModel(AAssetManager* manager, const char* path, ModelAsset& out) {
             return false;
         }
     }
-    // Image assets remain optional: this project currently uses procedural
-    // materials and does not require PNG/JPEG files. Keep model geometry usable.
-    for (cgltf_size imageIndex = 0; imageIndex < data->images_count; ++imageIndex) {
-        const cgltf_image& image = data->images[imageIndex];
-        if (image.uri != nullptr) {
-            ASSET_LOGW("GLB image texture is not loaded in this stage; using procedural material: %s",
-                       image.uri);
-        } else if (image.buffer_view != nullptr) {
-            ASSET_LOGI("GLB contains an embedded image; texture rendering is deferred");
-        }
-    }
-
     result = cgltf_load_buffers(&options, data, nullptr);
     if (result != cgltf_result_success ||
         cgltf_validate(data) != cgltf_result_success) {
