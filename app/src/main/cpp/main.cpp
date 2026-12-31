@@ -994,21 +994,6 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
                 particles[i].positionLife.w -= dt;
             }
         )";
-
-            #version 310 es
-            layout(local_size_x = 64) in;
-            struct Particle { vec4 positionLife; vec4 velocitySize; };
-            layout(std430, binding = 0) buffer ParticleBuffer { Particle particles[]; };
-            uniform float uDeltaSeconds;
-            void main() {
-                uint i = gl_GlobalInvocationID.x;
-                if (i >= 128u) return;
-                if (particles[i].positionLife.w <= 0.0) return;
-                float dt = clamp(uDeltaSeconds, 0.0, 0.05);
-                particles[i].positionLife.xyz += particles[i].velocitySize.xyz * dt;
-                particles[i].velocitySize.y += 0.28 * dt;
-                particles[i].positionLife.w -= dt;
-            }
         )";
         const GLuint computeShader = glCreateShader(GL_COMPUTE_SHADER);
         glShaderSource(computeShader, 1, &computeSource, nullptr);
@@ -1081,39 +1066,6 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
             }
         }
     )";
-
-        #version 300 es
-        layout(location=0) in vec4 aPositionLife;
-        layout(location=1) in vec4 aVelocitySize;
-        uniform mat4 uViewProjection;
-        out float vLife;
-        out float vSpark;
-        void main() {
-            gl_Position = uViewProjection * vec4(aPositionLife.xyz, 1.0);
-            gl_PointSize = clamp(abs(aVelocitySize.w), 2.0, 24.0);
-            vLife = clamp(aPositionLife.w, 0.0, 1.0);
-            vSpark = aVelocitySize.w < 0.0 ? 1.0 : 0.0;
-        }
-    )";
-    static const char* particleFragment = R"(
-        #version 300 es
-        precision mediump float;
-        in float vLife;
-        in float vSpark;
-        out vec4 outColor;
-        void main() {
-            float radius = length(gl_PointCoord - vec2(0.5));
-            float softDisc = 1.0 - smoothstep(0.08, 0.50, radius);
-            float cloud = exp(-radius * radius * 15.0);
-            float life = clamp(vLife * 1.7, 0.0, 1.0);
-            if (vSpark > 0.5) {
-                float streak = 1.0 - smoothstep(0.08, 0.46, radius);
-                outColor = vec4(1.0, 0.58, 0.20, streak * life * 0.82);
-            } else {
-                float alpha = softDisc * cloud * life * 0.36;
-                outColor = vec4(0.52, 0.55, 0.58, alpha);
-            }
-        }
     )";
     const GLuint particleVs = compileShader(GL_VERTEX_SHADER, particleVertex);
     const GLuint particleFs = compileShader(GL_FRAGMENT_SHADER, particleFragment);
@@ -2205,76 +2157,6 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
         }
     }
 
- [&engine](float x, float y, float z,
-                                  float vx, float vy, float vz,
-                                  float life, float size, bool spark) {
-        const std::size_t index = engine.nextParticle;
-        GpuParticle& particle = engine.particles[index];
-        particle.positionLife[0] = x;
-        particle.positionLife[1] = y;
-        particle.positionLife[2] = z;
-        particle.positionLife[3] = life;
-        particle.velocitySize[0] = vx;
-        particle.velocitySize[1] = vy;
-        particle.velocitySize[2] = vz;
-        particle.velocitySize[3] = spark ? -size : size;
-        engine.particleDirty[index] = true;
-        engine.nextParticle = (index + 1) % kParticleCount;
-    };
-
-    engine.particleEmitTimer += dt;
-    if (makingMarks && engine.particleEmitTimer >= 0.032f) {
-        engine.particleEmitTimer = 0.0f;
-        for (int side = 0; side < 2; ++side) {
-            const float kick = (side == 0 ? -1.0f : 1.0f) *
-                               (0.16f + driftRatio * 0.28f);
-            emitParticle(wheelX[side], 0.22f, wheelZ[side],
-                -car.velocityX * 0.035f + std::cos(car.yaw) * kick,
-                0.36f + driftRatio * 0.20f,
-                -car.velocityZ * 0.035f - std::sin(car.yaw) * kick,
-                1.10f, 10.0f + static_cast<float>(engine.nextParticle % 6), false);
-        }
-    }
-    if ((boundaryCollision || trafficCollision) && velocityMagnitude > 2.0f) {
-        for (int i = 0; i < 4; ++i) {
-            const float side = (i & 1) == 0 ? -1.0f : 1.0f;
-            emitParticle(car.x, 0.28f, car.z,
-                side * (0.8f + static_cast<float>(i) * 0.22f),
-                1.0f + static_cast<float>(i % 3) * 0.35f,
-                (i < 2 ? -1.0f : 1.0f) * 0.9f,
-                0.34f, 7.0f + static_cast<float>(i), true);
-        }
-    }
-
-    if (!engine.renderer.computeParticles) {
-        for (GpuParticle& particle : engine.particles) {
-            if (particle.positionLife[3] <= 0.0f) continue;
-            const float kind = particle.effectData[0];
-            const float gravity = kind > 0.5f && kind < 1.5f ? -2.6f :
-                                  (kind > 1.5f ? -0.15f : 0.42f);
-            const float airDrag = kind > 0.5f && kind < 1.5f ? 0.08f :
-                                  (kind > 1.5f ? 1.15f : 0.78f);
-            particle.positionLife[0] += particle.velocitySize[0] * dt;
-            particle.positionLife[1] += particle.velocitySize[1] * dt;
-            particle.positionLife[2] += particle.velocitySize[2] * dt;
-            const float drag = std::exp(-airDrag * dt);
-            particle.velocitySize[0] *= drag;
-            particle.velocitySize[2] *= drag;
-            particle.velocitySize[1] += gravity * dt;
-            particle.positionLife[3] -= dt;
-        }
-    }
-
-
-        for (GpuParticle& particle : engine.particles) {
-            if (particle.positionLife[3] <= 0.0f) continue;
-            particle.positionLife[0] += particle.velocitySize[0] * dt;
-            particle.positionLife[1] += particle.velocitySize[1] * dt;
-            particle.positionLife[2] += particle.velocitySize[2] * dt;
-            particle.velocitySize[1] += 0.28f * dt;
-            particle.positionLife[3] -= dt;
-        }
-    }
 
     engine.audio.setEngineSpeed(std::abs(car.speed) / 30.0f);
     engine.audio.setSkidAmount(car.skidAmount);
