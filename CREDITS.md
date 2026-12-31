@@ -1,48 +1,37 @@
-# NeonDrift — Asset and third-party credits
+# NeonDrift — asset and third-party credits
 
-This file records known sources and licenses. Entries marked TBD must be completed with the original source and license before distributing the game.
+This file records the source and license information currently known. User-supplied audio is marked **TBD** until its original source and redistribution terms are confirmed.
 
 ## Game assets
 
-| Asset / runtime path | Source | License | Notes |
+| Asset | Source | License | Notes |
 |---|---|---|---|
-| app/src/main/assets/models/player_car.glb | Kenney, Car Kit 3.1, source file Models/GLB format/hatchback-sports.glb from the archive supplied for NeonDrift | CC0 1.0 Universal | The supplied archive's License.txt identifies the pack as CC0. Credit to Kenney / www.kenney.nl is appreciated but not required. The model is not yet committed; upload it at the exact path above. |
-| audio/engine_idle.ogg | User-supplied audio | TBD — source/license not supplied yet | Optional runtime slot; not present yet. |
-| audio/engine_drive.ogg | User-supplied audio | TBD — source/license not supplied yet | Optional runtime slot; not present yet. |
-| audio/tire_screech.ogg | User-supplied audio | TBD — source/license not supplied yet | Optional runtime slot; not present yet. |
-| audio/collision.ogg | User-supplied audio | TBD — source/license not supplied yet | Optional runtime slot; not present yet. |
-| audio/ui_confirm.ogg | User-supplied audio | TBD — source/license not supplied yet | Optional runtime slot; not present yet. |
-| audio/music_menu.ogg | User-supplied audio | TBD — source/license not supplied yet | Optional runtime slot; not present yet. |
+| app/src/main/assets/models/player_car.glb | Kenney, Car Kit 3.1, Models/GLB format/hatchback-sports.glb | CC0 1.0 Universal | The supplied ZIP's License.txt states CC0 1.0. Credit to Kenney / www.kenney.nl is appreciated but not required. Build workflow extracts this one model from kenney_car-kit.zip when the ZIP is uploaded at the repository root on branch assets. |
+| audio/engine/loop_0.wav through loop_5.wav | Uploaded by project owner to branch assets | **TBD — original source/license not provided** | Mono PCM WAV, 16-bit, 44.1 kHz. Used as six configurable engine RPM layers. |
+| audio/sfx/tires_squal_loop.wav | Uploaded by project owner to branch assets | **TBD — original source/license not provided** | Mono PCM WAV, 24-bit, 96 kHz. Used as tire skid/squeal loop. |
+| audio/unclassified/sfx_kart_game.mp3 | Uploaded by project owner to branch assets | **TBD — original source/license not provided** | MPEG-1 Layer III, 44.1 kHz, 192 kbps, approximately 81.9 seconds. ID3 encoder tag reports GarageBand 5.1C. Audible contents were not verified; it is packaged but not auto-played. |
 
-### Audio files already found on branch audio
+### User-provided audio license check
 
-These files are currently stored at the repository root, and their extensions are WAV/MP3 rather than OGG. Their content has not been identified by listening, and their original source/license was not included with the files. They are not loaded by the new runtime asset paths yet.
+The audio files are preserved and included in the development build. Before distributing NeonDrift, the project owner must confirm that these files were created by them or that their source licenses permit redistribution in a game.
 
-| Current repository file | Source | License |
-|---|---|---|
-| loop_0.wav through loop_5.wav | Uploaded to repository by project owner | TBD — please record original source and license |
-| tires_squal_loop.wav | Uploaded to repository by project owner | TBD — please record original source and license |
-| sfx kart game.mp3 | Uploaded to repository by project owner | TBD — please record original source and license |
-
-## Third-party code
+## Third-party code and runtime dependencies
 
 | Component | Pinned version / revision | Source | License |
 |---|---|---|---|
-| cgltf | v1.15, commit 360db1a95480fe102ae9c69b27c5d101167ff5ba | https://github.com/jkuhlmann/cgltf | MIT License. The copyright and license notice are retained in app/src/main/cpp/third_party/cgltf.h. |
-| stb_vorbis | v1.25, commit 033efa1bcb750136ac98e997d53833b758e0089b | https://github.com/nothings/stb | Dual-licensed under MIT or Public Domain (Unlicense); this project relies on the Public Domain option. The license notice is retained in app/src/main/cpp/third_party/stb_vorbis.c. |
-
-
-### Runtime dependencies
-
-| Component | Pinned version | Source | License |
-|---|---|---|---|
-| AndroidX AppCompat | 1.6.1 | https://github.com/androidx/androidx | Apache License 2.0 |
-| AndroidX Core | 1.19.0 | https://github.com/androidx/androidx | Apache License 2.0 |
-| AndroidX Games Activity | 4.4.2 | https://developer.android.com/games/agdk/game-activity and https://github.com/androidx/androidx | Apache License 2.0 |
+| cgltf | v1.15, commit 360db1a95480fe102ae9c69b27c5d101167ff5ba | https://github.com/jkuhlmann/cgltf | MIT |
+| stb_vorbis | v1.25, commit 033efa1bcb750136ac98e997d53833b758e0089b | https://github.com/nothings/stb | MIT or Public Domain; this project uses the Public Domain option |
+| dr_mp3 | v0.7.5, commit 113db5ac2a9c63eaef3da104b42356fba636ff66 | https://github.com/mackron/dr_libs | Public Domain or MIT-0; this project uses Public Domain |
 | Oboe | 1.11.2 | https://github.com/google/oboe | Apache License 2.0 |
+| AndroidX Games Activity | 4.4.2 | https://github.com/androidx/androidx | Apache License 2.0 |
+| AndroidX Core | 1.19.0 | https://github.com/androidx/androidx | Apache License 2.0 |
+| AndroidX AppCompat | 1.6.1 | https://github.com/androidx/androidx | Apache License 2.0 |
 
-## License checklist
+## Asset staging
 
-- Keep this file in the repository when redistributing NeonDrift.
-- Add the original source and license for each user-provided OGG before release.
-- If you replace player_car.glb with a different model, update the model source and license row above.
+- Original user audio files remain at the repository root and are copied into Android assets by scripts/stage_assets.sh during GitHub Actions builds.
+- The Kenney ZIP is not required to be manually extracted on a phone. Upload it as kenney_car-kit.zip to the root of branch assets; the workflow extracts only hatchback-sports.glb.
+- If the model is absent or invalid, the C++ loader creates a primitive fallback vehicle.
+- If an audio file is absent or invalid, the affected channel stays silent and a warning is written to Logcat.
+
+Keep this file with the project when redistributing it.
