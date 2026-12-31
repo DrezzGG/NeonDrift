@@ -215,17 +215,29 @@ public final class MainActivity extends GameActivity {
         FrameLayout.LayoutParams layout = new FrameLayout.LayoutParams(dp(86), dp(86), gravity);
         layout.setMargins(dp(left), dp(top), dp(right), dp(bottom));
         decor.addView(button, layout);
+        final int[] activePointer = {-1};
         button.setOnTouchListener((view, event) -> {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                case MotionEvent.ACTION_POINTER_DOWN:
+                    activePointer[0] = event.getPointerId(event.getActionIndex());
                     setPressed.run();
                     sendControlState();
                     view.setAlpha(1.0f);
                     return true;
-                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    // Additional fingers can operate the other controls independently.
+                    return true;
                 case MotionEvent.ACTION_POINTER_UP:
+                    if (event.getPointerId(event.getActionIndex()) == activePointer[0]) {
+                        activePointer[0] = -1;
+                        clearPressed.run();
+                        sendControlState();
+                        view.setAlpha(0.82f);
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
+                    activePointer[0] = -1;
                     clearPressed.run();
                     sendControlState();
                     view.setAlpha(0.82f);
@@ -339,6 +351,7 @@ public final class MainActivity extends GameActivity {
         uiPaused = true;
         leftPressed = rightPressed = throttlePressed = false;
         brakePressed = handbrakePressed = false;
+        analogSteering = 0.0f;
         sendControlState();
         nativeSetPaused(true);
         createModalOverlay("PAUSED");
@@ -591,6 +604,7 @@ public final class MainActivity extends GameActivity {
         private final Paint highlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private float axisX;
         private float axisY;
+        private int activePointerId = -1;
 
         AnalogStickView() {
             super(MainActivity.this);
@@ -620,37 +634,57 @@ public final class MainActivity extends GameActivity {
                     radius * 0.18f, highlightPaint);
         }
 
-        @Override
-        public boolean onTouchEvent(MotionEvent event) {
+        private void updateStickFromPointer(MotionEvent event, int pointerIndex) {
             float cx = getWidth() * 0.5f;
             float cy = getHeight() * 0.5f;
             float radius = Math.max(1.0f, Math.min(getWidth(), getHeight()) * 0.42f);
+            float dx = event.getX(pointerIndex) - cx;
+            float dy = event.getY(pointerIndex) - cy;
+            float length = (float) Math.sqrt(dx * dx + dy * dy);
+            if (length > radius) {
+                dx *= radius / length;
+                dy *= radius / length;
+            }
+            axisX = dx / radius;
+            axisY = dy / radius;
+            float amount = Math.abs(axisX);
+            analogSteering = amount < 0.08f ? 0.0f
+                    : Math.signum(axisX) * Math.min(1.0f, (amount - 0.08f) / 0.92f);
+            sendControlState();
+            invalidate();
+        }
+
+        private void releaseStick() {
+            activePointerId = -1;
+            axisX = axisY = analogSteering = 0.0f;
+            sendControlState();
+            invalidate();
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                case MotionEvent.ACTION_MOVE:
-                case MotionEvent.ACTION_POINTER_DOWN: {
-                    float dx = event.getX() - cx;
-                    float dy = event.getY() - cy;
-                    float length = (float) Math.sqrt(dx * dx + dy * dy);
-                    if (length > radius) {
-                        dx *= radius / length;
-                        dy *= radius / length;
-                    }
-                    axisX = dx / radius;
-                    axisY = dy / radius;
-                    float amount = Math.abs(axisX);
-                    analogSteering = amount < 0.08f ? 0.0f
-                            : Math.signum(axisX) * Math.min(1.0f, (amount - 0.08f) / 0.92f);
-                    sendControlState();
-                    invalidate();
+                    activePointerId = event.getPointerId(event.getActionIndex());
+                    updateStickFromPointer(event, event.getActionIndex());
+                    return true;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    // Do not let gas/brake fingers steal the active steering pointer.
+                    return true;
+                case MotionEvent.ACTION_MOVE: {
+                    if (activePointerId < 0) return true;
+                    int index = event.findPointerIndex(activePointerId);
+                    if (index >= 0) updateStickFromPointer(event, index);
                     return true;
                 }
+                case MotionEvent.ACTION_POINTER_UP:
+                    if (event.getPointerId(event.getActionIndex()) == activePointerId) {
+                        releaseStick();
+                    }
+                    return true;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                case MotionEvent.ACTION_POINTER_UP:
-                    axisX = axisY = analogSteering = 0.0f;
-                    sendControlState();
-                    invalidate();
+                    releaseStick();
                     return true;
                 default:
                     return true;
