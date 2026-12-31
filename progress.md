@@ -36,8 +36,9 @@ This branch is moving from the asset/audio staging foundation to a small playabl
 ## Build verification and known caveats
 
 - Prior baseline CI for SHA `5373b233` succeeded for both `arm64-v8a` and `armeabi-v7a`.
-- The first Kenney staging CI exposed a Bash local-variable expansion issue; the second diagnostic run exposed a malformed manifest grep in the staging script. Both are being corrected before accepting the next build.
-- The build verification step must confirm the APK contains the requested GLB, colormap PNG, and mobile-controls manifest.
+- Diagnostic CI exposed two staging-script issues, both corrected. The cleaned staging step now completes and identifies the Kenney GLB/colormap plus the Kenney mobile controls archive.
+- Native/Java compilation completed successfully on the earlier diagnostic run for both `arm64-v8a` and `armeabi-v7a`; its APK asset verification step was too brittle and has been replaced by a ZIP-based check for every APK.
+- The current acceptance gate is the rerun on the latest branch head. It must prove the GLB, colormap PNG, and mobile-controls manifest are inside each APK.
 - CI build success proves compilation/package checks only. It does not replace physical-device checks for touch layout, texture orientation, frame pacing, audio, or handling.
 - The SFX collection remains non-autoplay by design. Race countdown remains silent because there is no countdown-named source cue in the jingle archive.
 

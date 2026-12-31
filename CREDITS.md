@@ -6,7 +6,8 @@ This file records the source, license, and processing history for third-party as
 
 | Asset | Source | License | Notes |
 |---|---|---|---|
-| `models/hatchback-sports.glb` and `models/Textures/colormap.png` | Kenney, Car Kit 3.1, `Models/GLB format/hatchback-sports.glb` and `Models/FBX format/Textures/colormap.png` | CC0 1.0 Universal | Extracted byte-for-byte from the root `kenney_car-kit.zip` during staging. The GLB is the runtime player vehicle; the shared Kenney colormap is staged separately for GLB URI lookup. |\n| `ui/mobile_controls/` | Kenney, Mobile Controls (1.0), created/distributed by Kenney on 2025-08-09 | CC0 1.0 Universal | Archive files are extracted without edits into Android assets; the original `License.txt` is included. Optional credit: Kenney / www.kenney.nl. |
+| `models/hatchback-sports.glb` and `models/Textures/colormap.png` | Kenney, Car Kit 3.1, `Models/GLB format/hatchback-sports.glb` and `Models/FBX format/Textures/colormap.png` | CC0 1.0 Universal | Extracted byte-for-byte from the root `kenney_car-kit.zip` during staging. The GLB is the runtime player vehicle; the shared Kenney colormap is staged separately for GLB URI lookup. |
+| `ui/mobile_controls/` | Kenney, Mobile Controls (1.0), created/distributed by Kenney on 2025-08-09 | CC0 1.0 Universal | Archive files are extracted without edits into Android assets; the original `License.txt` is included. Optional credit: Kenney / www.kenney.nl. |
 | `loop_0.wav` through `loop_5.wav` | domasx2, [Racing Car Engine Sound Loops](https://opengameart.org/content/racing-car-engine-sound-loops) | CC0 | Six engine RPM layers. Source files are copied without trimming or re-encoding. |
 | `racing_game_menu_bpm165.mp3` | MintoDog, OpenGameArt.org | CC0 | Menu background music, streamed from MP3 at runtime. Copied unchanged. |
 | `darkness_road_climax_remake_bpm180.mp3` | MintoDog, OpenGameArt.org | CC0 | Drift/gameplay background music, streamed from MP3 at runtime. Copied unchanged. |
@@ -39,7 +40,8 @@ The original `tires_squal_loop.wav` is used unchanged: no trimming, edits, or fo
 
 | Component | Pinned version / revision | Source | License |
 |---|---|---|---|
-| cgltf | v1.15, commit 360db1a95480fe102ae9c69b27c5d101167ff5ba | https://github.com/jkuhlmann/cgltf | MIT |\n| stb_image | v2.34 | https://github.com/nothings/stb | Public Domain or MIT; this project uses the Public Domain option |
+| cgltf | v1.15, commit 360db1a95480fe102ae9c69b27c5d101167ff5ba | https://github.com/jkuhlmann/cgltf | MIT |
+| stb_image | v2.34 | https://github.com/nothings/stb | Public Domain or MIT; this project uses the Public Domain option |
 | stb_vorbis | v1.25, commit 033efa1bcb750136ac98e997d53833b758e0089b | https://github.com/nothings/stb | MIT or Public Domain; this project uses the Public Domain option |
 | dr_mp3 | v0.7.5, commit 113db5ac2a9c63eaef3da104b42356fba636ff66 | https://github.com/mackron/dr_libs | Public Domain or MIT-0; this project uses Public Domain |
 | Oboe | 1.11.2 | https://github.com/google/oboe | Apache License 2.0 |

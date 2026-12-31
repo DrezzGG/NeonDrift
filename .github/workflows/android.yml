@@ -86,9 +86,5 @@ jobs:
             app/src/main/assets/ui/mobile_controls_manifest.txt
             app/src/main/assets/models/hatchback-sports.glb
             app/src/main/assets/models/Textures/colormap.png
-            app/src/main/assets/models/source_manifest.txt
-            app/src/main/assets/ui/mobile_controls_manifest.txt
-            app/src/main/assets/models/hatchback-sports.glb
-            app/src/main/assets/models/Textures/colormap.png
           if-no-files-found: error
           retention-days: 14
