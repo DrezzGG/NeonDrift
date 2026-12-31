@@ -184,62 +184,7 @@ if [[ -f "$ASSET_PACK" ]]; then
         fi
         unzip -tq "$nested_path"
         entries="$(unzip -Z1 "$nested_path")"
-        texture_entry="$(printf '%s\n' "$entries" | grep -iE '^Models/GLB format/Textures/colormap\.png
-RACE_ZIP="$ROOT/mp3_racing_game_finish_jingle.zip"
-RACE_MANIFEST="$AUDIO_DIR/race_events/manifest.txt"
-: > "$RACE_MANIFEST"
-if [[ -f "$RACE_ZIP" ]]; then
-    ZIP_ENTRIES="$(unzip -Z1 "$RACE_ZIP")"
-    declare -a USED_ENTRIES=()
-    choose_entry() {
-        local pattern="$1"
-        local entry base lower used
-        while IFS= read -r entry; do
-            [[ "${entry,,}" == *.mp3 ]] || continue
-            [[ "$entry" != /* && "/$entry/" != *"/../"* ]] || continue
-            base="${entry##*/}"
-            lower="${base,,}"
-            used=0
-            for item in "${USED_ENTRIES[@]}"; do
-                [[ "$item" == "$entry" ]] && used=1
-            done
-            [[ "$used" -eq 0 ]] || continue
-            if [[ "$lower" =~ $pattern ]]; then
-                printf '%s' "$entry"
-                return 0
-            fi
-        done <<< "$ZIP_ENTRIES"
-        return 1
-    }
-    stage_race_cue() {
-        local cue="$1"
-        local pattern="$2"
-        local destination="$AUDIO_DIR/race_events/$cue.mp3"
-        local selected
-        selected="$(choose_entry "$pattern" || true)"
-        if [[ -n "$selected" ]]; then
-            unzip -p "$RACE_ZIP" "$selected" > "$destination"
-            USED_ENTRIES+=("$selected")
-            printf '%s <- %s\n' "$cue" "$selected" | tee -a "$RACE_MANIFEST"
-        else
-            rm -f "$destination"
-            printf '%s <- NOT FOUND (silent fallback)\n' "$cue" | tee -a "$RACE_MANIFEST"
-        fi
-    }
-    stage_race_cue "course_intro" "course.intro"
-    stage_race_cue "start" "start.grid"
-    stage_race_cue "countdown" "countdown"
-    stage_race_cue "final_lap" "final.lap"
-    stage_race_cue "finish" "race.finish.best"
-    stage_race_cue "finish_good" "race.finish.good"
-    stage_race_cue "finish_bad" "race.finish.bad"
-else
-    echo "::warning::Race jingle ZIP not found; race-event cues stay silent"
-    printf 'Race event archive missing; all cues silent.\n' > "$RACE_MANIFEST"
-fi
-
-echo "Asset staging complete."
- | head -n 1 || true)"
+        texture_entry="$(printf '%s\n' "$entries" | grep -iE '^Models/GLB format/Textures/colormap\.png$' | head -n 1 || true)"
         if [[ -z "$texture_entry" ]]; then
             echo "::error::Missing GLB colormap in $nested_zip"
             exit 1
@@ -250,62 +195,7 @@ echo "Asset staging complete."
         [[ "$(od -An -t x1 -N8 "$pack_dir/Textures/colormap.png" | tr -d ' \n')" == "89504e470d0a1a0a" ]]
         printf '%s/Textures/colormap.png\n' "$pack_name" >> "$CITY_MANIFEST"
 
-        license_entry="$(printf '%s\n' "$entries" | grep -iE '(^|/)License\.txt
-RACE_ZIP="$ROOT/mp3_racing_game_finish_jingle.zip"
-RACE_MANIFEST="$AUDIO_DIR/race_events/manifest.txt"
-: > "$RACE_MANIFEST"
-if [[ -f "$RACE_ZIP" ]]; then
-    ZIP_ENTRIES="$(unzip -Z1 "$RACE_ZIP")"
-    declare -a USED_ENTRIES=()
-    choose_entry() {
-        local pattern="$1"
-        local entry base lower used
-        while IFS= read -r entry; do
-            [[ "${entry,,}" == *.mp3 ]] || continue
-            [[ "$entry" != /* && "/$entry/" != *"/../"* ]] || continue
-            base="${entry##*/}"
-            lower="${base,,}"
-            used=0
-            for item in "${USED_ENTRIES[@]}"; do
-                [[ "$item" == "$entry" ]] && used=1
-            done
-            [[ "$used" -eq 0 ]] || continue
-            if [[ "$lower" =~ $pattern ]]; then
-                printf '%s' "$entry"
-                return 0
-            fi
-        done <<< "$ZIP_ENTRIES"
-        return 1
-    }
-    stage_race_cue() {
-        local cue="$1"
-        local pattern="$2"
-        local destination="$AUDIO_DIR/race_events/$cue.mp3"
-        local selected
-        selected="$(choose_entry "$pattern" || true)"
-        if [[ -n "$selected" ]]; then
-            unzip -p "$RACE_ZIP" "$selected" > "$destination"
-            USED_ENTRIES+=("$selected")
-            printf '%s <- %s\n' "$cue" "$selected" | tee -a "$RACE_MANIFEST"
-        else
-            rm -f "$destination"
-            printf '%s <- NOT FOUND (silent fallback)\n' "$cue" | tee -a "$RACE_MANIFEST"
-        fi
-    }
-    stage_race_cue "course_intro" "course.intro"
-    stage_race_cue "start" "start.grid"
-    stage_race_cue "countdown" "countdown"
-    stage_race_cue "final_lap" "final.lap"
-    stage_race_cue "finish" "race.finish.best"
-    stage_race_cue "finish_good" "race.finish.good"
-    stage_race_cue "finish_bad" "race.finish.bad"
-else
-    echo "::warning::Race jingle ZIP not found; race-event cues stay silent"
-    printf 'Race event archive missing; all cues silent.\n' > "$RACE_MANIFEST"
-fi
-
-echo "Asset staging complete."
- | head -n 1 || true)"
+        license_entry="$(printf '%s\n' "$entries" | grep -iE '(^|/)License\.txt$' | head -n 1 || true)"
         if [[ -n "$license_entry" ]]; then
             unzip -p "$nested_path" "$license_entry" > "$CITY_DIR/licenses/$pack_name-License.txt"
             printf 'licenses/%s-License.txt\n' "$pack_name" >> "$CITY_MANIFEST"
@@ -337,62 +227,7 @@ echo "Asset staging complete."
         "building-type-a.glb" "tree-large.glb" "tree-small.glb" "fence.glb"
 
     sort -o "$CITY_MANIFEST" "$CITY_MANIFEST"
-    echo "Staged $(grep -c '\.glb
-RACE_ZIP="$ROOT/mp3_racing_game_finish_jingle.zip"
-RACE_MANIFEST="$AUDIO_DIR/race_events/manifest.txt"
-: > "$RACE_MANIFEST"
-if [[ -f "$RACE_ZIP" ]]; then
-    ZIP_ENTRIES="$(unzip -Z1 "$RACE_ZIP")"
-    declare -a USED_ENTRIES=()
-    choose_entry() {
-        local pattern="$1"
-        local entry base lower used
-        while IFS= read -r entry; do
-            [[ "${entry,,}" == *.mp3 ]] || continue
-            [[ "$entry" != /* && "/$entry/" != *"/../"* ]] || continue
-            base="${entry##*/}"
-            lower="${base,,}"
-            used=0
-            for item in "${USED_ENTRIES[@]}"; do
-                [[ "$item" == "$entry" ]] && used=1
-            done
-            [[ "$used" -eq 0 ]] || continue
-            if [[ "$lower" =~ $pattern ]]; then
-                printf '%s' "$entry"
-                return 0
-            fi
-        done <<< "$ZIP_ENTRIES"
-        return 1
-    }
-    stage_race_cue() {
-        local cue="$1"
-        local pattern="$2"
-        local destination="$AUDIO_DIR/race_events/$cue.mp3"
-        local selected
-        selected="$(choose_entry "$pattern" || true)"
-        if [[ -n "$selected" ]]; then
-            unzip -p "$RACE_ZIP" "$selected" > "$destination"
-            USED_ENTRIES+=("$selected")
-            printf '%s <- %s\n' "$cue" "$selected" | tee -a "$RACE_MANIFEST"
-        else
-            rm -f "$destination"
-            printf '%s <- NOT FOUND (silent fallback)\n' "$cue" | tee -a "$RACE_MANIFEST"
-        fi
-    }
-    stage_race_cue "course_intro" "course.intro"
-    stage_race_cue "start" "start.grid"
-    stage_race_cue "countdown" "countdown"
-    stage_race_cue "final_lap" "final.lap"
-    stage_race_cue "finish" "race.finish.best"
-    stage_race_cue "finish_good" "race.finish.good"
-    stage_race_cue "finish_bad" "race.finish.bad"
-else
-    echo "::warning::Race jingle ZIP not found; race-event cues stay silent"
-    printf 'Race event archive missing; all cues silent.\n' > "$RACE_MANIFEST"
-fi
-
-echo "Asset staging complete."
- "$CITY_MANIFEST") City Kit GLBs across four packs."
+    echo "Staged $(grep -c '\.glb$' "$CITY_MANIFEST") City Kit GLBs across four packs."
     echo "--- City Kit license notes ---"
     for license in "$CITY_DIR"/licenses/*-License.txt; do
         [[ -f "$license" ]] && { echo "[$license]"; sed -n '1,24p' "$license"; }
