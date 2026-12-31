@@ -47,7 +47,7 @@ void writeStartupStage(const char* stage) {
     const int fd = open(gStartupStagePath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0) return;
     const std::size_t length = std::strlen(stage);
-    const char newline = '\\n';
+    const char newline = '\n';
     (void)write(fd, stage, length);
     (void)write(fd, &newline, 1);
     (void)fsync(fd);
