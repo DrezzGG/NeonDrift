@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - main
-      - audio
+      - assets
       - "stage-1/**"
   pull_request:
   workflow_dispatch:
@@ -32,6 +32,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.4.1"
+
+      - name: Stage optional audio and vehicle assets
+        run: bash scripts/stage_assets.sh
 
       - name: Build debug APKs
         run: gradle --no-daemon :app:assembleDebug
