@@ -89,3 +89,21 @@ The white arena has one player car, a flat floor, tire marks, and GPU smoke. The
 ## Stage 2A — map asset pipeline
 
 The root assetpack ZIP contains four nested Kenney City Kit packs. A small subset is staged into Android assets by scripts/stage_assets.sh, retaining original GLB data, each pack's shared GLB colormap, and the supplied license text. CI checks selected roads, buildings, props, textures, and the manifest in every APK. The complete source archive is not copied into the APK.
+
+
+## Map selection and road-surface collision
+
+- The main menu and gameplay HUD expose the saved map choice: Infinity Flat Sandbox, Race Map, or Infinity Procedural Generation Sandbox. Selection is persisted in app preferences and causes the native map scene and renderer resources to reload.
+- Infinity Flat Sandbox keeps the practice ground centered under the car and removes meaningful outer world limits.
+- Race Map loads the supplied `low_poly_race_track.glb`. Its two oversized decorative Plane nodes are excluded. The visible TRII9 course is normalized with its imported scale and transform, and the default car spawn is placed on a broad straight section.
+- Race collision triangles are extracted from transformed, upward-facing track mesh faces. Every swept movement substep checks the center and four oriented corners of the car footprint against those triangles; the large imported AABB is not used as the drivable surface.
+- Infinity Procedural Generation Sandbox currently composes a first low-poly district from selected City Kit assets staged from the four nested archives in `assetpack.zip`. Each kit's supplied colormap and license notice are preserved. The scene includes road tiles, commercial/industrial/suburban buildings, trees, traffic-light and street-light props, cones, barriers, and fencing.
+- Static collision boxes protect city buildings and larger street props. The city block is bounded while the flat sandbox is not.
+- No dedicated drift-parking asset exists in the supplied archive. A Roads Kit roundabout model is used as a temporary drift-practice pad.
+- The city layout is an initial deterministic composition of kit pieces, not yet a fully seeded infinite-city generator. NPC traffic, dynamic cones/tires, and richer prop collision remain planned.
+
+## Build and device validation
+
+- The asset-pipeline baseline is green on CI run #95: both Android ABI APKs built, JNI exports were found, and all staged City Kit files passed the package checks.
+- The combined map runtime and 256-particle smoke/dust/spark update require a new build gate after commit.
+- A green CI run validates compilation and package contents only. It does not prove visual scale, road alignment, handling feel, prop collision accuracy, GPU memory use, or performance on a physical phone.

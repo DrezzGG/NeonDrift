@@ -42,6 +42,7 @@ std::atomic<float> gReverse{0.0f};
 std::atomic<float> gSteering{0.0f};
 std::atomic<float> gHandbrake{0.0f};
 std::atomic<int> gSelectedCarIndex{5};
+std::atomic<int> gSelectedMapIndex{1}; // 0=flat, 1=race circuit, 2=procedural city.
 std::atomic<float> gMusicVolume{0.72f}, gGameVolume{0.88f};
 std::atomic<float> gCameraOffsetX{0.0f}, gCameraOffsetZ{0.0f};
 std::atomic<bool> gUserPaused{false}, gFxaaEnabled{true}, gMsaaEnabled{false};
@@ -135,12 +136,39 @@ struct MarkVertex {
     float alpha;
 };
 
+struct RoadTriangleXZ {
+    float ax = 0.0f, az = 0.0f;
+    float bx = 0.0f, bz = 0.0f;
+    float cx = 0.0f, cz = 0.0f;
+    float minX = 0.0f, maxX = 0.0f;
+    float minZ = 0.0f, maxZ = 0.0f;
+};
+
+struct StaticCollisionBox {
+    float x = 0.0f, z = 0.0f;
+    float halfX = 1.0f, halfZ = 1.0f;
+};
+
+struct PlacedModel {
+    ModelAsset asset;
+    float transform[16] = {
+        1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1
+    };
+};
+
+struct SceneGpuModel {
+    GLuint vertexBuffer = 0;
+    GLuint indexBuffer = 0;
+    GLuint texture = 0;
+};
+
 struct RendererState {
     GLuint program = 0;
     GLuint vertexBuffer = 0;
     GLuint indexBuffer = 0;
     GLuint texture = 0;
     GLuint trackVertexBuffer = 0, trackIndexBuffer = 0, trackTexture = 0;
+    std::vector<SceneGpuModel> mapObjectGpu;
     GLuint groundVertexBuffer = 0;
     GLuint groundIndexBuffer = 0;
     GLuint particleBuffer = 0;
@@ -188,6 +216,10 @@ struct EngineState {
     bool trackMapLoaded = false;
     float trackScale = 1.0f;
     float trackCenterX = 0.0f, trackBaseY = 0.0f, trackCenterZ = 0.0f;
+    std::vector<RoadTriangleXZ> roadSurface;
+    std::vector<PlacedModel> mapObjects;
+    std::vector<StaticCollisionBox> mapCollisionBoxes;
+    int selectedMapIndex = 1;
     float arenaMinX = -84.0f, arenaMaxX = 84.0f;
     float arenaMinZ = -84.0f, arenaMaxZ = 84.0f;
     std::array<float, 2> rearWheelLocalX{{-0.52f, 0.52f}};
@@ -360,6 +392,222 @@ bool calculateModelBoundsXZ(const ModelAsset& model,
     return found && maxX - minX > 4.0f && maxZ - minZ > 4.0f;
 }
 
+bool pointInRoadTriangle(const RoadTriangleXZ& triangle, float x, float z) {
+    if (x < triangle.minX - 0.02f || x > triangle.maxX + 0.02f ||
+        z < triangle.minZ - 0.02f || z > triangle.maxZ + 0.02f) return false;
+    const float v0x = triangle.cx - triangle.ax, v0z = triangle.cz - triangle.az;
+    const float v1x = triangle.bx - triangle.ax, v1z = triangle.bz - triangle.az;
+    const float v2x = x - triangle.ax, v2z = z - triangle.az;
+    const float d00 = v0x * v0x + v0z * v0z, d01 = v0x * v1x + v0z * v1z;
+    const float d02 = v0x * v2x + v0z * v2z, d11 = v1x * v1x + v1z * v1z;
+    const float d12 = v1x * v2x + v1z * v2z;
+    const float denominator = d00 * d11 - d01 * d01;
+    if (std::abs(denominator) < 0.000001f) return false;
+    const float u = (d11 * d02 - d01 * d12) / denominator;
+    const float v = (d00 * d12 - d01 * d02) / denominator;
+    return u >= -0.001f && v >= -0.001f && u + v <= 1.001f;
+}
+
+bool pointOnRoad(const EngineState& engine, float x, float z) {
+    for (const RoadTriangleXZ& triangle : engine.roadSurface)
+        if (pointInRoadTriangle(triangle, x, z)) return true;
+    return false;
+}
+
+bool vehicleFootprintOnRoad(const EngineState& engine, float x, float z, float yaw) {
+    constexpr float halfLength = 0.80f, halfWidth = 0.40f;
+    const float fx = std::sin(yaw), fz = std::cos(yaw);
+    const float sx = std::cos(yaw), sz = -std::sin(yaw);
+    const float points[5][2] = {
+        {x, z},
+        {x + fx * halfLength + sx * halfWidth, z + fz * halfLength + sz * halfWidth},
+        {x + fx * halfLength - sx * halfWidth, z + fz * halfLength - sz * halfWidth},
+        {x - fx * halfLength + sx * halfWidth, z - fz * halfLength + sz * halfWidth},
+        {x - fx * halfLength - sx * halfWidth, z - fz * halfLength - sz * halfWidth}
+    };
+    for (const auto& point : points)
+        if (!pointOnRoad(engine, point[0], point[1])) return false;
+    return true;
+}
+
+void buildRoadSurfaceCollision(EngineState& engine) {
+    engine.roadSurface.clear();
+    for (const ModelPart& part : engine.trackMap.parts) {
+        const std::size_t begin = std::min<std::size_t>(
+            part.firstIndex, engine.trackMap.indices.size());
+        const std::size_t end = std::min<std::size_t>(
+            engine.trackMap.indices.size(),
+            begin + static_cast<std::size_t>(part.indexCount));
+        for (std::size_t i = begin; i + 2 < end; i += 3) {
+            const std::uint32_t ia = engine.trackMap.indices[i];
+            const std::uint32_t ib = engine.trackMap.indices[i + 1];
+            const std::uint32_t ic = engine.trackMap.indices[i + 2];
+            if (ia >= engine.trackMap.vertices.size() ||
+                ib >= engine.trackMap.vertices.size() ||
+                ic >= engine.trackMap.vertices.size()) continue;
+            const auto convert = [&part, &engine](const ModelVertex& vertex) {
+                const float* p = vertex.position;
+                const float wx = part.nodeTransform[0] * p[0] +
+                    part.nodeTransform[4] * p[1] + part.nodeTransform[8] * p[2] +
+                    part.nodeTransform[12];
+                const float wy = part.nodeTransform[1] * p[0] +
+                    part.nodeTransform[5] * p[1] + part.nodeTransform[9] * p[2] +
+                    part.nodeTransform[13];
+                const float wz = part.nodeTransform[2] * p[0] +
+                    part.nodeTransform[6] * p[1] + part.nodeTransform[10] * p[2] +
+                    part.nodeTransform[14];
+                return Vec3{(wx - engine.trackCenterX) * engine.trackScale,
+                            (wy - engine.trackBaseY) * engine.trackScale,
+                            (wz - engine.trackCenterZ) * engine.trackScale};
+            };
+            const Vec3 a = convert(engine.trackMap.vertices[ia]);
+            const Vec3 b = convert(engine.trackMap.vertices[ib]);
+            const Vec3 c = convert(engine.trackMap.vertices[ic]);
+            const Vec3 normal = cross(subtract(b, a), subtract(c, a));
+            const float normalLength = std::sqrt(dot(normal, normal));
+            const float averageHeight = (a.y + b.y + c.y) / 3.0f;
+            // Keep walkable upward-facing surfaces; discard vertical rails/undersides.
+            if (normalLength < 0.00001f || normal.y / normalLength < 0.68f ||
+                averageHeight < 0.015f || averageHeight > 3.0f) continue;
+            RoadTriangleXZ t{};
+            t.ax = a.x; t.az = a.z; t.bx = b.x; t.bz = b.z; t.cx = c.x; t.cz = c.z;
+            t.minX = std::min({a.x, b.x, c.x}); t.maxX = std::max({a.x, b.x, c.x});
+            t.minZ = std::min({a.z, b.z, c.z}); t.maxZ = std::max({a.z, b.z, c.z});
+            engine.roadSurface.push_back(t);
+        }
+    }
+    LOGI("Race road collision mesh: %zu walkable triangles", engine.roadSurface.size());
+}
+
+void addSceneObject(EngineState& engine, AAssetManager* assets, const char* path,
+                    float x, float z, float yaw, float scale) {
+    ModelAsset model;
+    if (!loadGlbModel(assets, path, model)) {
+        LOGW("Optional city prop unavailable: %s", path);
+        return;
+    }
+    float translation[16], rotation[16], scaleMatrix[16], rotateScale[16];
+    mat4Translation(x, 0.0f, z, translation);
+    mat4RotationY(yaw, rotation);
+    mat4Scale(scale, scaleMatrix);
+    mat4Multiply(rotation, scaleMatrix, rotateScale);
+    PlacedModel placed;
+    placed.asset = std::move(model);
+    mat4Multiply(translation, rotateScale, placed.transform);
+    engine.mapObjects.push_back(std::move(placed));
+}
+
+void loadMapSelection(EngineState& engine, AAssetManager* assets, int mapIndex) {
+    engine.selectedMapIndex = std::clamp(mapIndex, 0, 2);
+    engine.trackMap = ModelAsset{};
+    engine.trackMapLoaded = false;
+    engine.roadSurface.clear();
+    engine.mapObjects.clear();
+    engine.mapCollisionBoxes.clear();
+    engine.trackScale = 1.0f;
+    engine.trackCenterX = engine.trackBaseY = engine.trackCenterZ = 0.0f;
+
+    if (engine.selectedMapIndex == 1) {
+        engine.trackMapLoaded = loadGlbModel(assets, "low_poly_race_track.glb",
+                                             engine.trackMap);
+        if (engine.trackMapLoaded) {
+            auto& parts = engine.trackMap.parts;
+            parts.erase(std::remove_if(parts.begin(), parts.end(),
+                [](const ModelPart& part) {
+                    return part.name.find("TRII9") == std::string::npos;
+                }), parts.end());
+            float minX = 0.0f, maxX = 0.0f, minZ = 0.0f, maxZ = 0.0f;
+            if (!parts.empty() &&
+                calculateModelBoundsXZ(engine.trackMap, minX, maxX, minZ, maxZ)) {
+                const ModelPart& course = parts.front();
+                const float importedScale = std::sqrt(
+                    course.nodeTransform[0] * course.nodeTransform[0] +
+                    course.nodeTransform[1] * course.nodeTransform[1] +
+                    course.nodeTransform[2] * course.nodeTransform[2]);
+                if (importedScale > 0.001f) {
+                    engine.trackScale = 1.0f / importedScale;
+                    engine.trackCenterX = (minX + maxX) * 0.5f;
+                    engine.trackCenterZ = (minZ + maxZ) * 0.5f;
+                    engine.trackBaseY = course.nodeTransform[13];
+                    engine.arenaMinX = (minX - engine.trackCenterX) * engine.trackScale;
+                    engine.arenaMaxX = (maxX - engine.trackCenterX) * engine.trackScale;
+                    engine.arenaMinZ = (minZ - engine.trackCenterZ) * engine.trackScale;
+                    engine.arenaMaxZ = (maxZ - engine.trackCenterZ) * engine.trackScale;
+                    buildRoadSurfaceCollision(engine);
+                    engine.vehicle.x = -2.10f; engine.vehicle.z = 1.00f;
+                    engine.vehicle.yaw = 0.0f;
+                    if (!vehicleFootprintOnRoad(engine, engine.vehicle.x,
+                                                engine.vehicle.z, engine.vehicle.yaw))
+                        LOGW("Race spawn validation failed on imported road surface");
+                    LOGI("Race track normalized: scale=%.4f bounds X[%.2f, %.2f] Z[%.2f, %.2f]",
+                         engine.trackScale, engine.arenaMinX, engine.arenaMaxX,
+                         engine.arenaMinZ, engine.arenaMaxZ);
+                } else {
+                    engine.trackMapLoaded = false;
+                }
+            } else {
+                engine.trackMapLoaded = false;
+            }
+        }
+        if (!engine.trackMapLoaded) {
+            engine.roadSurface.clear();
+            engine.arenaMinX = -84.0f; engine.arenaMaxX = 84.0f;
+            engine.arenaMinZ = -84.0f; engine.arenaMaxZ = 84.0f;
+            engine.vehicle.x = 0.0f; engine.vehicle.z = 0.0f;
+            LOGW("Race GLB unavailable; bounded practice fallback enabled");
+        }
+    } else if (engine.selectedMapIndex == 2) {
+        engine.arenaMinX = -42.0f; engine.arenaMaxX = 42.0f;
+        engine.arenaMinZ = -42.0f; engine.arenaMaxZ = 42.0f;
+        addSceneObject(engine, assets, "citykit/roads/road-crossroad.glb", 0, 0, 0, 4.2f);
+        addSceneObject(engine, assets, "citykit/roads/road-straight.glb", 0, 12, 0, 4.2f);
+        addSceneObject(engine, assets, "citykit/roads/road-straight.glb", 0, -12, 0, 4.2f);
+        addSceneObject(engine, assets, "citykit/roads/road-straight.glb", -12, -12, kPi*0.5f, 4.0f);
+        addSceneObject(engine, assets, "citykit/roads/road-straight.glb", 12, -12, kPi*0.5f, 4.0f);
+        // A roundabout tile is the available drift-parking substitute from the Roads kit.
+        addSceneObject(engine, assets, "citykit/roads/road-roundabout.glb", 0, -27, 0, 5.0f);
+        addSceneObject(engine, assets, "citykit/commercial/building-a.glb", -22, 13, 0.3f, 3.0f);
+        addSceneObject(engine, assets, "citykit/commercial/building-f.glb", 22, 13, -0.4f, 3.0f);
+        addSceneObject(engine, assets, "citykit/commercial/building-skyscraper-a.glb", -23, -14, 0, 2.8f);
+        addSceneObject(engine, assets, "citykit/industrial/building-b.glb", 23, -15, 0.2f, 3.0f);
+        addSceneObject(engine, assets, "citykit/industrial/shipping-container-a.glb", 29, 0, 0, 2.4f);
+        addSceneObject(engine, assets, "citykit/suburban/building-type-a.glb", -31, 1, 0, 2.8f);
+        addSceneObject(engine, assets, "citykit/suburban/tree-small.glb", 31, 1, 0, 2.8f);
+        addSceneObject(engine, assets, "citykit/suburban/tree-large.glb", 25, 26, 0, 2.8f);
+        addSceneObject(engine, assets, "citykit/suburban/fence.glb", -31, 8, 0, 1.2f);
+        addSceneObject(engine, assets, "citykit/roads/traffic-light-object-vertical.glb", -4.2f, 4.2f, 0, 2.2f);
+        addSceneObject(engine, assets, "citykit/roads/light-square.glb", 8, 8, 0, 2.2f);
+        addSceneObject(engine, assets, "citykit/roads/construction-cone.glb", 7, -23, 0, 1.7f);
+        addSceneObject(engine, assets, "citykit/roads/construction-barrier.glb", 10, -23, 0, 1.8f);
+        addSceneObject(engine, assets, "citykit/suburban/fence.glb", -7, 7, 0, 1.8f);
+        engine.mapCollisionBoxes = {
+            {-22,13,4.8f,4.8f}, {22,13,4.8f,4.8f},
+            {-23,-14,4.7f,4.7f}, {23,-15,4.8f,4.8f},
+            {29,0,2.5f,4.0f}, {-31,1,4.3f,4.3f}, {31,1,4.3f,4.3f},
+            {25,26,1.8f,1.8f}, {7,-23,0.8f,0.8f}, {10,-23,1.4f,0.8f}
+        };
+        engine.vehicle.x = 0.0f; engine.vehicle.z = -18.0f;
+        engine.vehicle.yaw = 0.0f;
+        LOGI("Procedural city loaded with %zu City Kit objects", engine.mapObjects.size());
+    } else {
+        engine.arenaMinX = -100000.0f; engine.arenaMaxX = 100000.0f;
+        engine.arenaMinZ = -100000.0f; engine.arenaMaxZ = 100000.0f;
+        engine.vehicle.x = 0.0f; engine.vehicle.z = 0.0f;
+        engine.vehicle.yaw = 0.0f;
+    }
+
+    engine.vehicle.speed = 0.0f;
+    engine.vehicle.velocityX = engine.vehicle.velocityZ = 0.0f;
+    engine.vehicle.driftAngle = engine.vehicle.bodyRoll = 0.0f;
+    engine.vehicle.skidAmount = 0.0f;
+    engine.lastSafeX = engine.vehicle.x; engine.lastSafeZ = engine.vehicle.z;
+    engine.cameraInitialized = false;
+    engine.rearWheelHistoryValid.fill(false);
+    for (SkidMark& mark : engine.skidMarks) mark.age = 99.0f;
+    for (GpuParticle& particle : engine.particles) particle.positionLife[3] = 0.0f;
+    engine.particleDirty.fill(false);
+}
+
 void cacheRearWheelOffsets(EngineState& engine) {
     std::array<bool, 2> found{{false, false}};
     for (const ModelPart& part : engine.playerCar.parts) {
@@ -438,6 +686,12 @@ void releaseRenderer(RendererState& renderer) {
     if (renderer.trackTexture != 0) glDeleteTextures(1, &renderer.trackTexture);
     if (renderer.trackVertexBuffer != 0) glDeleteBuffers(1, &renderer.trackVertexBuffer);
     if (renderer.trackIndexBuffer != 0) glDeleteBuffers(1, &renderer.trackIndexBuffer);
+    for (SceneGpuModel& object : renderer.mapObjectGpu) {
+        if (object.texture != 0) glDeleteTextures(1, &object.texture);
+        if (object.vertexBuffer != 0) glDeleteBuffers(1, &object.vertexBuffer);
+        if (object.indexBuffer != 0) glDeleteBuffers(1, &object.indexBuffer);
+    }
+    renderer.mapObjectGpu.clear();
     if (renderer.vertexBuffer != 0) glDeleteBuffers(1, &renderer.vertexBuffer);
     if (renderer.indexBuffer != 0) glDeleteBuffers(1, &renderer.indexBuffer);
     if (renderer.groundVertexBuffer != 0)
@@ -466,6 +720,7 @@ void releaseRenderer(RendererState& renderer) {
 }
 
 bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
+                        const std::vector<PlacedModel>& mapObjects,
                         const std::array<GpuParticle, kParticleCount>& initialParticles,
                         RendererState& renderer) {
     writeStartupStage("native: renderer and shader initialization started");
@@ -621,6 +876,37 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
         LOGW("Vehicle texture unavailable; renderer will use its fallback material");
     }
 
+    // Upload static City Kit and procedural-map props in independent low-poly batches.
+    renderer.mapObjectGpu.resize(mapObjects.size());
+    for (std::size_t i = 0; i < mapObjects.size(); ++i) {
+        const ModelAsset& object = mapObjects[i].asset;
+        SceneGpuModel& gpu = renderer.mapObjectGpu[i];
+        if (object.vertices.empty() || object.indices.empty()) continue;
+        glGenBuffers(1, &gpu.vertexBuffer);
+        glBindBuffer(GL_ARRAY_BUFFER, gpu.vertexBuffer);
+        glBufferData(GL_ARRAY_BUFFER,
+            static_cast<GLsizeiptr>(object.vertices.size() * sizeof(ModelVertex)),
+            object.vertices.data(), GL_STATIC_DRAW);
+        glGenBuffers(1, &gpu.indexBuffer);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gpu.indexBuffer);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER,
+            static_cast<GLsizeiptr>(object.indices.size() * sizeof(std::uint32_t)),
+            object.indices.data(), GL_STATIC_DRAW);
+        if (object.hasTexture && object.textureWidth > 0 && object.textureHeight > 0 &&
+            !object.textureRgba.empty()) {
+            glGenTextures(1, &gpu.texture);
+            glBindTexture(GL_TEXTURE_2D, gpu.texture);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, object.textureWidth,
+                object.textureHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                object.textureRgba.data());
+        }
+    }
+
     // Upload the selected low-poly map GLB and its embedded texture.
     if (!trackMap.vertices.empty() && !trackMap.indices.empty()) {
         glGenBuffers(1, &renderer.trackVertexBuffer);
@@ -708,6 +994,22 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
                 particles[i].positionLife.w -= dt;
             }
         )";
+
+            #version 310 es
+            layout(local_size_x = 64) in;
+            struct Particle { vec4 positionLife; vec4 velocitySize; };
+            layout(std430, binding = 0) buffer ParticleBuffer { Particle particles[]; };
+            uniform float uDeltaSeconds;
+            void main() {
+                uint i = gl_GlobalInvocationID.x;
+                if (i >= 128u) return;
+                if (particles[i].positionLife.w <= 0.0) return;
+                float dt = clamp(uDeltaSeconds, 0.0, 0.05);
+                particles[i].positionLife.xyz += particles[i].velocitySize.xyz * dt;
+                particles[i].velocitySize.y += 0.28 * dt;
+                particles[i].positionLife.w -= dt;
+            }
+        )";
         const GLuint computeShader = glCreateShader(GL_COMPUTE_SHADER);
         glShaderSource(computeShader, 1, &computeSource, nullptr);
         glCompileShader(computeShader);
@@ -776,6 +1078,40 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
                 float core = exp(-edge * edge * 10.5);
                 float alpha = (shell * 0.18 + core * 0.055) * lifeFade;
                 outColor = vec4(0.54, 0.57, 0.60, alpha);
+            }
+        }
+    )";
+
+        #version 300 es
+        layout(location=0) in vec4 aPositionLife;
+        layout(location=1) in vec4 aVelocitySize;
+        uniform mat4 uViewProjection;
+        out float vLife;
+        out float vSpark;
+        void main() {
+            gl_Position = uViewProjection * vec4(aPositionLife.xyz, 1.0);
+            gl_PointSize = clamp(abs(aVelocitySize.w), 2.0, 24.0);
+            vLife = clamp(aPositionLife.w, 0.0, 1.0);
+            vSpark = aVelocitySize.w < 0.0 ? 1.0 : 0.0;
+        }
+    )";
+    static const char* particleFragment = R"(
+        #version 300 es
+        precision mediump float;
+        in float vLife;
+        in float vSpark;
+        out vec4 outColor;
+        void main() {
+            float radius = length(gl_PointCoord - vec2(0.5));
+            float softDisc = 1.0 - smoothstep(0.08, 0.50, radius);
+            float cloud = exp(-radius * radius * 15.0);
+            float life = clamp(vLife * 1.7, 0.0, 1.0);
+            if (vSpark > 0.5) {
+                float streak = 1.0 - smoothstep(0.08, 0.46, radius);
+                outColor = vec4(1.0, 0.58, 0.20, streak * life * 0.82);
+            } else {
+                float alpha = softDisc * cloud * life * 0.36;
+                outColor = vec4(0.52, 0.55, 0.58, alpha);
             }
         }
     )";
@@ -1271,6 +1607,27 @@ void drawFrame(EglState& egl, RendererState& renderer,
                           renderer.trackIndexBuffer, trackTransform, vehicle, renderer);
     }
 
+    // Static City Kit props use the same GLB loader, vertex layout, and shared shader.
+    for (std::size_t i = 0; i < engine.mapObjects.size() &&
+                            i < renderer.mapObjectGpu.size(); ++i) {
+        const PlacedModel& object = engine.mapObjects[i];
+        const SceneGpuModel& gpu = renderer.mapObjectGpu[i];
+        if (gpu.vertexBuffer == 0 || gpu.indexBuffer == 0) continue;
+        glUseProgram(renderer.program);
+        glUniformMatrix4fv(renderer.viewProjectionLocation, 1, GL_FALSE, viewProjection);
+        glUniform3f(renderer.cameraPositionLocation, eye.x, eye.y, eye.z);
+        glUniform1f(renderer.metallicLocation, 0.0f);
+        glUniform1f(renderer.roughnessLocation, 0.86f);
+        glUniform1i(renderer.samplerLocation, 0);
+        glActiveTexture(GL_TEXTURE0);
+        if (gpu.texture != 0) glBindTexture(GL_TEXTURE_2D, gpu.texture);
+        glUniform1i(renderer.hasTextureLocation, gpu.texture != 0 ? 1 : 0);
+        glUniform1i(renderer.floorModeLocation, 0);
+        glUniform3f(renderer.tintLocation, 1.0f, 1.0f, 1.0f);
+        drawModelGeometry(object.asset, gpu.vertexBuffer, gpu.indexBuffer,
+                          object.transform, vehicle, renderer);
+    }
+
     // Runtime-generated geometry and soft shadow/tire marks share one lightweight pass.
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -1625,6 +1982,10 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
     const float safeMaxX = engine.arenaMaxX - radius;
     const float safeMinZ = engine.arenaMinZ + radius;
     const float safeMaxZ = engine.arenaMaxZ - radius;
+    const bool raceSurfaceCollision = engine.selectedMapIndex == 1 &&
+                                      !engine.roadSurface.empty();
+    const bool boundedMapCollision = engine.selectedMapIndex == 2 ||
+        (engine.selectedMapIndex == 1 && engine.roadSurface.empty());
     bool collided = false;
     bool boundaryCollision = false;
     bool trafficCollision = false;
@@ -1634,19 +1995,46 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
     for (int step = 0; step < subSteps; ++step) {
         float candidateX = car.x + stepX;
         float candidateZ = car.z + stepZ;
-        if (candidateX > safeMaxX || candidateX < safeMinX) {
-            const bool hitPositiveX = candidateX > safeMaxX;
-            candidateX = std::clamp(candidateX, safeMinX, safeMaxX);
-            reflectedX = hitPositiveX ? -std::abs(reflectedX) : std::abs(reflectedX);
-            boundaryCollision = true;
-            collided = true;
+        if (raceSurfaceCollision) {
+            if (!vehicleFootprintOnRoad(engine, candidateX, candidateZ, car.yaw)) {
+                candidateX = car.x;
+                candidateZ = car.z;
+                boundaryCollision = true;
+                collided = true;
+            }
+        } else if (boundedMapCollision) {
+            if (candidateX > safeMaxX || candidateX < safeMinX) {
+                const bool hitPositiveX = candidateX > safeMaxX;
+                candidateX = std::clamp(candidateX, safeMinX, safeMaxX);
+                reflectedX = hitPositiveX ? -std::abs(reflectedX) : std::abs(reflectedX);
+                boundaryCollision = true;
+                collided = true;
+            }
+            if (candidateZ > safeMaxZ || candidateZ < safeMinZ) {
+                const bool hitPositiveZ = candidateZ > safeMaxZ;
+                candidateZ = std::clamp(candidateZ, safeMinZ, safeMaxZ);
+                reflectedZ = hitPositiveZ ? -std::abs(reflectedZ) : std::abs(reflectedZ);
+                boundaryCollision = true;
+                collided = true;
+            }
         }
-        if (candidateZ > safeMaxZ || candidateZ < safeMinZ) {
-            const bool hitPositiveZ = candidateZ > safeMaxZ;
-            candidateZ = std::clamp(candidateZ, safeMinZ, safeMaxZ);
-            reflectedZ = hitPositiveZ ? -std::abs(reflectedZ) : std::abs(reflectedZ);
-            boundaryCollision = true;
-            collided = true;
+        if (!collided && engine.selectedMapIndex == 2) {
+            constexpr float obstacleRadius = 0.72f;
+            for (const StaticCollisionBox& obstacle : engine.mapCollisionBoxes) {
+                const float nearestX = std::clamp(candidateX,
+                    obstacle.x - obstacle.halfX, obstacle.x + obstacle.halfX);
+                const float nearestZ = std::clamp(candidateZ,
+                    obstacle.z - obstacle.halfZ, obstacle.z + obstacle.halfZ);
+                const float dx = candidateX - nearestX;
+                const float dz = candidateZ - nearestZ;
+                if (dx * dx + dz * dz < obstacleRadius * obstacleRadius) {
+                    candidateX = car.x;
+                    candidateZ = car.z;
+                    boundaryCollision = true;
+                    collided = true;
+                    break;
+                }
+            }
         }
         for (const VehicleState& other : engine.trafficVehicles) {
             const float dx = candidateX - other.x;
@@ -1669,9 +2057,14 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
     }
 
     if (boundaryCollision) {
-        car.velocityX = reflectedX * velocityMagnitude * 0.30f;
-        car.velocityZ = reflectedZ * velocityMagnitude * 0.30f;
-        car.speed *= 0.30f;
+        if (raceSurfaceCollision || engine.selectedMapIndex == 2) {
+            car.velocityX *= 0.12f;
+            car.velocityZ *= 0.12f;
+        } else {
+            car.velocityX = reflectedX * velocityMagnitude * 0.30f;
+            car.velocityZ = reflectedZ * velocityMagnitude * 0.30f;
+        }
+        car.speed *= 0.18f;
         car.driftAngle *= 0.45f;
         car.skidAmount = std::max(car.skidAmount, 0.42f);
     } else if (trafficCollision) {
@@ -1812,6 +2205,47 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
         }
     }
 
+ [&engine](float x, float y, float z,
+                                  float vx, float vy, float vz,
+                                  float life, float size, bool spark) {
+        const std::size_t index = engine.nextParticle;
+        GpuParticle& particle = engine.particles[index];
+        particle.positionLife[0] = x;
+        particle.positionLife[1] = y;
+        particle.positionLife[2] = z;
+        particle.positionLife[3] = life;
+        particle.velocitySize[0] = vx;
+        particle.velocitySize[1] = vy;
+        particle.velocitySize[2] = vz;
+        particle.velocitySize[3] = spark ? -size : size;
+        engine.particleDirty[index] = true;
+        engine.nextParticle = (index + 1) % kParticleCount;
+    };
+
+    engine.particleEmitTimer += dt;
+    if (makingMarks && engine.particleEmitTimer >= 0.032f) {
+        engine.particleEmitTimer = 0.0f;
+        for (int side = 0; side < 2; ++side) {
+            const float kick = (side == 0 ? -1.0f : 1.0f) *
+                               (0.16f + driftRatio * 0.28f);
+            emitParticle(wheelX[side], 0.22f, wheelZ[side],
+                -car.velocityX * 0.035f + std::cos(car.yaw) * kick,
+                0.36f + driftRatio * 0.20f,
+                -car.velocityZ * 0.035f - std::sin(car.yaw) * kick,
+                1.10f, 10.0f + static_cast<float>(engine.nextParticle % 6), false);
+        }
+    }
+    if ((boundaryCollision || trafficCollision) && velocityMagnitude > 2.0f) {
+        for (int i = 0; i < 4; ++i) {
+            const float side = (i & 1) == 0 ? -1.0f : 1.0f;
+            emitParticle(car.x, 0.28f, car.z,
+                side * (0.8f + static_cast<float>(i) * 0.22f),
+                1.0f + static_cast<float>(i % 3) * 0.35f,
+                (i < 2 ? -1.0f : 1.0f) * 0.9f,
+                0.34f, 7.0f + static_cast<float>(i), true);
+        }
+    }
+
     if (!engine.renderer.computeParticles) {
         for (GpuParticle& particle : engine.particles) {
             if (particle.positionLife[3] <= 0.0f) continue;
@@ -1827,6 +2261,17 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
             particle.velocitySize[0] *= drag;
             particle.velocitySize[2] *= drag;
             particle.velocitySize[1] += gravity * dt;
+            particle.positionLife[3] -= dt;
+        }
+    }
+
+
+        for (GpuParticle& particle : engine.particles) {
+            if (particle.positionLife[3] <= 0.0f) continue;
+            particle.positionLife[0] += particle.velocitySize[0] * dt;
+            particle.positionLife[1] += particle.velocitySize[1] * dt;
+            particle.positionLife[2] += particle.velocitySize[2] * dt;
+            particle.velocitySize[1] += 0.28f * dt;
             particle.positionLife[3] -= dt;
         }
     }
@@ -2016,52 +2461,9 @@ extern "C" void android_main(android_app* app) {
         ? "native: selected vehicle loaded"
         : "native: selected vehicle fallback loaded");
 
-    engine.trackMapLoaded = loadGlbModel(
-        assets, "low_poly_race_track.glb", engine.trackMap);
-    if (engine.trackMapLoaded) {
-        // The two imported Plane meshes are oversized decoration, not course geometry.
-        auto& courseParts = engine.trackMap.parts;
-        courseParts.erase(std::remove_if(courseParts.begin(), courseParts.end(),
-            [](const ModelPart& part) {
-                return part.name.find("TRII9") == std::string::npos;
-            }), courseParts.end());
-
-        float minX = 0.0f, maxX = 0.0f, minZ = 0.0f, maxZ = 0.0f;
-        if (!courseParts.empty() &&
-            calculateModelBoundsXZ(engine.trackMap, minX, maxX, minZ, maxZ)) {
-            const ModelPart& course = courseParts.front();
-            const float importedScale = std::sqrt(
-                course.nodeTransform[0] * course.nodeTransform[0] +
-                course.nodeTransform[1] * course.nodeTransform[1] +
-                course.nodeTransform[2] * course.nodeTransform[2]);
-            if (importedScale > 0.001f) {
-                engine.trackScale = 1.0f / importedScale;
-                engine.trackCenterX = (minX + maxX) * 0.5f;
-                engine.trackCenterZ = (minZ + maxZ) * 0.5f;
-                engine.trackBaseY = course.nodeTransform[13];
-                engine.arenaMinX = (minX - engine.trackCenterX) * engine.trackScale;
-                engine.arenaMaxX = (maxX - engine.trackCenterX) * engine.trackScale;
-                engine.arenaMinZ = (minZ - engine.trackCenterZ) * engine.trackScale;
-                engine.arenaMaxZ = (maxZ - engine.trackCenterZ) * engine.trackScale;
-                engine.vehicle.x = 0.0f;
-                engine.vehicle.z = 0.0f;
-                engine.vehicle.yaw = 0.0f;
-                engine.lastSafeX = 0.0f;
-                engine.lastSafeZ = 0.0f;
-                LOGI("Track normalized: scale=%.4f bounds X[%.2f, %.2f] Z[%.2f, %.2f]",
-                     engine.trackScale, engine.arenaMinX, engine.arenaMaxX,
-                     engine.arenaMinZ, engine.arenaMaxZ);
-            } else {
-                engine.trackMapLoaded = false;
-                LOGW("Track import scale invalid; practice arena fallback active");
-            }
-        } else {
-            engine.trackMapLoaded = false;
-            LOGW("No TRII9 course mesh found; practice arena fallback active");
-        }
-    } else {
-        LOGW("low_poly_race_track.glb not found/invalid; practice arena fallback active");
-    }
+    engine.selectedMapIndex = std::clamp(
+        gSelectedMapIndex.load(std::memory_order_relaxed), 0, 2);
+    loadMapSelection(engine, assets, engine.selectedMapIndex);
 
     writeStartupStage("native: audio asset loading started");
     AudioAssetMap audioMap;
@@ -2162,6 +2564,14 @@ extern "C" void android_main(android_app* app) {
             }
         }
 
+        const int requestedMap = std::clamp(
+            gSelectedMapIndex.load(std::memory_order_relaxed), 0, 2);
+        if (requestedMap != engine.selectedMapIndex) {
+            loadMapSelection(engine, assets, requestedMap);
+            releaseRenderer(engine.renderer);
+            LOGI("Selected map changed to %d", requestedMap);
+        }
+
         const int requestedCar = std::max(0, std::min(
             static_cast<int>(kCarModelNames.size()) - 1,
             gSelectedCarIndex.load(std::memory_order_relaxed)));
@@ -2190,7 +2600,8 @@ extern "C" void android_main(android_app* app) {
 
         if (!engine.renderer.ready && engine.egl.context != EGL_NO_CONTEXT) {
             if (!initializeRenderer(engine.playerCar, engine.trackMap,
-                                    engine.particles, engine.renderer)) {
+                                    engine.mapObjects, engine.particles,
+                                    engine.renderer)) {
                 writeStartupStage("native: shader or renderer initialization failed");
                 LOGE("Vehicle renderer initialization failed; clear-only fallback active");
             }
@@ -2271,6 +2682,13 @@ Java_com_drezz_neondrift_MainActivity_nativeSelectCar(
     gSelectedCarIndex.store(std::max(0, std::min(
         static_cast<int>(kCarModelNames.size()) - 1, static_cast<int>(index))),
         std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_drezz_neondrift_MainActivity_nativeSelectMap(
+    JNIEnv*, jclass, jint index) {
+    gSelectedMapIndex.store(std::clamp(static_cast<int>(index), 0, 2),
+                            std::memory_order_relaxed);
 }
 
 extern "C" JNIEXPORT void JNICALL

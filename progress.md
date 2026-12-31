@@ -68,9 +68,9 @@ This branch is moving from the asset/audio staging foundation to a small playabl
 - [ ] Device visual/performance tuning is pending; smoke is a layered sprite volume approximation, not ray-marched volumetrics.
 - [x] Inventory nested archives in root assetpack.zip and identify suitable GLBs/textures without bundling unused kit content.
 - [x] Extract and stage only selected GLB/texture assets from City Kit Commercial, Industrial, Roads, and Suburban (CI verification is still pending).
-- [ ] Add map selection for Infinity Flat Sandbox, Race Map, and Infinity Procedural Sandbox.
-- [ ] Build a city free-roam scene plus a circuit and drift-parking layout from the available kits; add map-aware collision for road edges and props.
-- [ ] Keep race-map collision tied to actual road triangles, not rectangular import bounds.
+- [x] Add a persistent map selector for Infinity Flat Sandbox, Race Map, and Infinity Procedural Generation Sandbox in both the main menu and in-game HUD.
+- [x] Keep the supplied race circuit, compose an initial City Kit sandbox block, and use the available roundabout tile as a drift-parking substitute; add map-aware collision for the race road surface and city props.
+- [x] Tie race-map collision to extracted upward-facing road triangles and a five-point oriented vehicle footprint, not the imported model's broad rectangular bounds.
 
 ### Stage 3: modes and progression
 - [ ] Free roam, time attack, drift score/combo, missions, and best-lap ghost.
@@ -105,7 +105,7 @@ Asset inventory:
 - [x] Confirmed the root assetpack.zip contains commercial, industrial, roads, and suburban City Kit archives.
 - [x] The staging script extracts a compact selection of GLB assets, one shared GLB colormap per pack, and the supplied license files without unpacking the full source collection into the APK.
 - [x] CI verifies selected City Kit GLB signatures, textures, and the manifest in every debug APK.
-- [ ] Runtime city composition, the three-map selector, and map-aware collision are the next Stage 2 steps.
+- [x] Runtime City Kit composition, the three-map selector, race road-surface collision, and city-prop collision are implemented in Stage 2C; the runtime patch awaits its build gate.
 
 Selected assets are staged under app/src/main/assets/citykit/: commercial buildings, industrial building/container, road straight/crossroad/roundabout, cones, barriers, traffic light, street light, suburban building/trees/fence. The source archive stays at repository root and is not packaged into the APK.
 
@@ -131,3 +131,21 @@ Selected assets are staged under app/src/main/assets/citykit/: commercial buildi
 - [x] Apply the same effect-specific gravity/drag in GLES compute and CPU fallback paths.
 - [ ] CI verification of this effects change is pending.
 - [ ] Real-device visual and frame-time tuning remains required.
+
+
+## Stage 2C — three maps and collision — 2026-12-31
+
+- [x] Add persistent main-menu and in-game map selection for Infinity Flat Sandbox, Race Map, and Infinity Procedural Generation Sandbox.
+- [x] Flat Sandbox keeps the floor centered beneath the player and uses effectively unbounded world limits.
+- [x] Race Map loads the supplied `low_poly_race_track.glb`, filters oversized decorative Plane meshes, and normalizes the track and vehicle scale together.
+- [x] Extract upward-facing drivable triangles from the transformed Race Map mesh. During swept fixed-step movement, test the vehicle center and four oriented footprint corners against the actual road surface.
+- [x] Move the default race spawn to a broad straight section and validate it against the extracted road triangles at map load.
+- [x] Compose an initial City Kit district from the staged road, commercial, industrial, suburban, lighting, traffic-light, cone, barrier, and fence models.
+- [x] Add static obstacle collision boxes and a bounded play region for the initial city block.
+- [x] Preserve the latest 256-particle typed smoke/dust/spark system, continuous rear-wheel marks, and all existing touch, audio, graphics, vehicle selection, and settings behavior.
+- [ ] Build/packaging CI for the combined map runtime and smoke update is pending.
+- [ ] Physical Android-device validation remains required for model scale, road placement, spawn correctness, collision feel, renderer memory, and frame pacing.
+
+Known asset substitution:
+- The provided City Kit archives do not contain a dedicated drift-parking map. The available Roads Kit roundabout tile is used as the first drift-practice pad.
+- The city is an initial deterministic block assembled from kit pieces, not yet a fully infinite seeded city generator. NPC traffic and dynamic prop physics are later roadmap stages.

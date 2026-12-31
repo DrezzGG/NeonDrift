@@ -40,13 +40,20 @@ public final class MainActivity extends GameActivity {
             "Sedan", "Luxury SUV", "SUV", "Taxi", "Police Tractor", "Shovel Tractor",
             "Tractor", "Flatbed Truck", "Truck", "Van"
     };
+    private static final String[] MAP_LABELS = {
+            "INFINITY FLAT SANDBOX",
+            "RACE MAP",
+            "INFINITY PROCEDURAL GENERATION SANDBOX"
+    };
 
     private boolean nativeLibraryLoaded;
     private boolean drivingStarted;
     private int selectedCarIndex = 5;
+    private int selectedMapIndex = 1;
     private FrameLayout menuOverlay;
     private FrameLayout modalOverlay;
     private TextView menuSelectedVehicle;
+    private TextView menuSelectedMap;
     private boolean uiPaused;
     private boolean fxaaEnabled = true;
     private boolean msaaEnabled;
@@ -71,6 +78,7 @@ public final class MainActivity extends GameActivity {
             float throttle, float brake, float steering, float handbrake);
     private static native void nativeSetCrashStagePath(String path);
     private static native void nativeSelectCar(int index);
+    private static native void nativeSelectMap(int index);
     private static native void nativeSetPaused(boolean paused);
     private static native void nativeSetAudioVolumes(float music, float game);
     private static native void nativeSetGraphicsOptions(boolean fxaa, boolean msaa);
@@ -92,6 +100,9 @@ public final class MainActivity extends GameActivity {
             selectedCarIndex = Math.max(0, Math.min(
                     VEHICLE_IDS.length - 1, selectedCarIndex));
             nativeSelectCar(selectedCarIndex);
+            selectedMapIndex = getPreferences(MODE_PRIVATE).getInt("selected_map", 1);
+            selectedMapIndex = Math.max(0, Math.min(MAP_LABELS.length - 1, selectedMapIndex));
+            nativeSelectMap(selectedMapIndex);
             musicSoundPercent = getPreferences(MODE_PRIVATE).getInt("music_volume", 72);
             gameSoundPercent = getPreferences(MODE_PRIVATE).getInt("game_volume", 88);
             fxaaEnabled = getPreferences(MODE_PRIVATE).getBoolean("fxaa_enabled", true);
@@ -768,6 +779,24 @@ public final class MainActivity extends GameActivity {
         panel.addView(choose, chooseLayout);
         choose.setOnClickListener(view -> showVehiclePicker());
 
+        menuSelectedMap = new TextView(this);
+        menuSelectedMap.setText(MAP_LABELS[selectedMapIndex]);
+        menuSelectedMap.setTextColor(Color.rgb(112, 205, 221));
+        menuSelectedMap.setTextSize(11.0f);
+        menuSelectedMap.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        menuSelectedMap.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams mapLabelLayout = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mapLabelLayout.topMargin = dp(12);
+        panel.addView(menuSelectedMap, mapLabelLayout);
+
+        TextView chooseMap = makeMenuButton("PILIH MAP", false);
+        LinearLayout.LayoutParams chooseMapLayout = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+        chooseMapLayout.topMargin = dp(4);
+        panel.addView(chooseMap, chooseMapLayout);
+        chooseMap.setOnClickListener(view -> showMapPicker());
+
         TextView start = makeMenuButton("MULAI BERKENDARA", true);
         LinearLayout.LayoutParams startLayout = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
@@ -849,6 +878,48 @@ public final class MainActivity extends GameActivity {
         });
     }
 
+    private void showMapPicker() {
+        final boolean resumeAfterPicker = drivingStarted && !uiPaused;
+        if (drivingStarted) nativeSetPaused(true);
+        createModalOverlay("SELECT MAP");
+        LinearLayout panel = modalPanel();
+        if (panel == null) return;
+        for (int i = 0; i < MAP_LABELS.length; ++i) {
+            final int index = i;
+            TextView choice = makeMenuButton(
+                    (i == selectedMapIndex ? "●  " : "○  ") + MAP_LABELS[i],
+                    i == selectedMapIndex);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+            params.topMargin = dp(7);
+            panel.addView(choice, params);
+            choice.setOnClickListener(view -> {
+                selectedMapIndex = index;
+                nativeSelectMap(index);
+                getPreferences(MODE_PRIVATE).edit().putInt("selected_map", index).apply();
+                if (menuSelectedMap != null) menuSelectedMap.setText(MAP_LABELS[index]);
+                closeModal(false);
+                if (resumeAfterPicker) {
+                    uiPaused = false;
+                    nativeSetPaused(false);
+                } else if (drivingStarted) {
+                    uiPaused = true;
+                    nativeSetPaused(true);
+                }
+            });
+        }
+        addPanelButton(panel, "CLOSE", false, () -> {
+            closeModal(false);
+            if (resumeAfterPicker) {
+                uiPaused = false;
+                nativeSetPaused(false);
+            } else if (drivingStarted) {
+                uiPaused = true;
+                nativeSetPaused(true);
+            }
+        });
+    }
+
     private void startDriving() {
         if (drivingStarted) return;
         drivingStarted = true;
@@ -875,6 +946,14 @@ public final class MainActivity extends GameActivity {
         vehicleLayout.setMargins(dp(14), dp(12), 0, 0);
         decor.addView(vehicleButton, vehicleLayout);
         vehicleButton.setOnClickListener(view -> showVehiclePicker());
+
+        TextView mapButton = makeMenuButton("MAP  ▾", false);
+        mapButton.setTextSize(11.0f);
+        FrameLayout.LayoutParams mapLayout = new FrameLayout.LayoutParams(
+                dp(112), dp(34), Gravity.TOP | Gravity.START);
+        mapLayout.setMargins(dp(14), dp(54), 0, 0);
+        decor.addView(mapButton, mapLayout);
+        mapButton.setOnClickListener(view -> showMapPicker());
 
         TextView pauseButton = makeMenuButton("Ⅱ  PAUSE", true);
         pauseButton.setTextSize(11.0f);
