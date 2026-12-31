@@ -180,6 +180,8 @@ struct EngineState {
     ModelAsset playerCar;
     ModelAsset trackMap;
     bool trackMapLoaded = false;
+    float trackScale = 1.0f;
+    float trackCenterX = 0.0f, trackBaseY = 0.0f, trackCenterZ = 0.0f;
     float arenaMinX = -84.0f, arenaMaxX = 84.0f;
     float arenaMinZ = -84.0f, arenaMaxZ = 84.0f;
     int selectedCarIndex = 5;
@@ -259,6 +261,10 @@ void mat4Translation(float x, float y, float z, float output[16]) {
     output[13] = y;
     output[14] = z;
 }
+void mat4Scale(float scale, float output[16]) {
+    mat4Identity(output);
+    output[0] = output[5] = output[10] = scale;
+}
 
 void mat4RotationY(float angle, float output[16]) {
     mat4Identity(output);
@@ -276,13 +282,13 @@ namespace tuning {
 constexpr float kFixedPhysicsStep = 1.0f / 60.0f;
 constexpr int kMaxPhysicsStepsPerFrame = 12;
 constexpr float kMaxFrameDelta = 0.20f;
-constexpr float kCameraHeight = 15.5f;              // Locked world-Y elevation.
-constexpr float kCameraFollowDistance = 10.5f;      // Trailing spring-arm offset.
-constexpr float kCameraLookAhead = 5.0f;
-constexpr float kCameraSpeedLookAhead = 3.0f;
-constexpr float kCameraLagSeconds = 0.12f;          // Velocity lag adds sense of speed.
-constexpr float kCameraSpringStrength = 30.0f;      // Higher = tighter follow.
-constexpr float kCameraDampingRatio = 0.92f;        // Near 1.0 minimizes overshoot.
+constexpr float kCameraHeight = 8.8f;               // 2.5D camera after course normalization.
+constexpr float kCameraFollowDistance = 13.5f;      // More trailing room behind the vehicle.
+constexpr float kCameraLookAhead = 2.8f;
+constexpr float kCameraSpeedLookAhead = 2.0f;
+constexpr float kCameraLagSeconds = 0.055f;         // Less velocity-induced camera swing.
+constexpr float kCameraSpringStrength = 17.0f;      // Softer follow response.
+constexpr float kCameraDampingRatio = 1.08f;        // Extra damping reduces twitching.
 constexpr float kCameraRollMaxRadians = 2.8f * kPi / 180.0f;
 constexpr float kCameraRollDamping = 6.0f;
 constexpr float kCameraBaseFov = 42.0f;
@@ -1163,8 +1169,11 @@ void drawFrame(EglState& egl, RendererState& renderer,
     // Render the committed map GLB and embedded base-color texture.
     if (engine.trackMapLoaded && renderer.trackVertexBuffer != 0 &&
         renderer.trackIndexBuffer != 0) {
-        float trackTransform[16];
-        mat4Identity(trackTransform);
+        float trackTransform[16], trackOffset[16], trackScaleMatrix[16];
+        mat4Translation(-engine.trackCenterX, -engine.trackBaseY,
+                        -engine.trackCenterZ, trackOffset);
+        mat4Scale(engine.trackScale, trackScaleMatrix);
+        mat4Multiply(trackScaleMatrix, trackOffset, trackTransform);
         glUseProgram(renderer.program);
         glUniformMatrix4fv(renderer.viewProjectionLocation, 1, GL_FALSE, viewProjection);
         glUniform3f(renderer.cameraPositionLocation, eye.x, eye.y, eye.z);
@@ -1199,7 +1208,7 @@ void drawFrame(EglState& egl, RendererState& renderer,
 
     std::vector<MarkVertex>& marks = engine.markVertices;
     marks.clear();
-    if(marks.capacity()<kSkidMarkCount*36+102)marks.reserve(kSkidMarkCount*36+102);
+    if(marks.capacity()<kSkidMarkCount*36+160)marks.reserve(kSkidMarkCount*36+160);
     const float decalY = engine.trackMapLoaded ? 0.08f : -0.13f;
     auto appendMarkQuad=[&marks,&vehicle,decalY](float x,float z,float yaw,float lateral,float alpha){
         const float fx=std::sin(yaw),fz=std::cos(yaw),sx=std::cos(yaw),sz=-std::sin(yaw);
@@ -1240,21 +1249,42 @@ void drawFrame(EglState& egl, RendererState& renderer,
         appendMarkQuad(mark.x, mark.z, mark.yaw, -0.38f, fade);
         appendMarkQuad(mark.x, mark.z, mark.yaw, 0.38f, fade);
     }
-    // Shadow presets adjust tessellation and opacity of the contact/blob shadow.
+    // Dynamic soft shadow follows yaw/drift and subtly stretches as the car gains speed.
     const int shadowQuality = std::clamp(gShadowQuality.load(std::memory_order_relaxed), 0, 2);
     const int shadowSegments = shadowQuality == 0 ? 12 : (shadowQuality == 1 ? 24 : 48);
-    const float shadowOpacity = shadowQuality == 0 ? 0.12f :
-                                (shadowQuality == 1 ? 0.16f : 0.19f);
-    const MarkVertex shadowCenter{{vehicle.x, decalY + 0.008f, vehicle.z}, shadowOpacity};
+    const float shadowOpacity = shadowQuality == 0 ? 0.13f :
+                                (shadowQuality == 1 ? 0.17f : 0.21f);
+    const float shadowSpeedRatio = std::clamp(
+        vehicle.speed / kCarHandling[static_cast<std::size_t>(engine.selectedCarIndex)].maxSpeed,
+        0.0f, 1.0f);
+    const float shadowYaw = vehicle.yaw + vehicle.driftAngle;
+    const float shadowForwardX = std::sin(shadowYaw);
+    const float shadowForwardZ = std::cos(shadowYaw);
+    const float shadowSideX = std::cos(shadowYaw);
+    const float shadowSideZ = -std::sin(shadowYaw);
+    const float shadowLength = 1.18f + shadowSpeedRatio * 0.42f;
+    const float shadowWidth = 0.76f + vehicle.skidAmount * 0.12f;
+    const float shadowX = vehicle.x - shadowForwardX * (0.12f + shadowSpeedRatio * 0.18f);
+    const float shadowZ = vehicle.z - shadowForwardZ * (0.12f + shadowSpeedRatio * 0.18f);
+    const float dynamicOpacity = shadowOpacity * (1.0f - shadowSpeedRatio * 0.10f);
+    const MarkVertex shadowCenter{{shadowX, decalY + 0.008f, shadowZ}, dynamicOpacity};
     for (int segment = 0; segment < shadowSegments; ++segment) {
-        const float a0 = (static_cast<float>(segment) / static_cast<float>(shadowSegments)) * 2.0f * kPi;
-        const float a1 = (static_cast<float>(segment + 1) / static_cast<float>(shadowSegments)) * 2.0f * kPi;
+        const float angle = (static_cast<float>(segment) /
+                             static_cast<float>(shadowSegments)) * 2.0f * kPi;
+        const float nextAngle = (static_cast<float>(segment + 1) /
+                                 static_cast<float>(shadowSegments)) * 2.0f * kPi;
         const MarkVertex outer0{{
-            vehicle.x + std::cos(a0) * 0.95f, decalY + 0.008f,
-            vehicle.z + std::sin(a0) * 1.45f}, 0.0f};
+            shadowX + shadowSideX * std::cos(angle) * shadowWidth +
+                      shadowForwardX * std::sin(angle) * shadowLength,
+            decalY + 0.008f,
+            shadowZ + shadowSideZ * std::cos(angle) * shadowWidth +
+                      shadowForwardZ * std::sin(angle) * shadowLength}, 0.0f};
         const MarkVertex outer1{{
-            vehicle.x + std::cos(a1) * 0.95f, decalY + 0.008f,
-            vehicle.z + std::sin(a1) * 1.45f}, 0.0f};
+            shadowX + shadowSideX * std::cos(nextAngle) * shadowWidth +
+                      shadowForwardX * std::sin(nextAngle) * shadowLength,
+            decalY + 0.008f,
+            shadowZ + shadowSideZ * std::cos(nextAngle) * shadowWidth +
+                      shadowForwardZ * std::sin(nextAngle) * shadowLength}, 0.0f};
         marks.insert(marks.end(), {shadowCenter, outer0, outer1});
     }
     glUniform3f(renderer.markColorLocation, 0.20f, 0.24f, 0.28f);
@@ -1783,26 +1813,48 @@ extern "C" void android_main(android_app* app) {
     engine.trackMapLoaded = loadGlbModel(
         assets, "low_poly_race_track.glb", engine.trackMap);
     if (engine.trackMapLoaded) {
+        // The two imported Plane meshes are oversized decoration, not course geometry.
+        auto& courseParts = engine.trackMap.parts;
+        courseParts.erase(std::remove_if(courseParts.begin(), courseParts.end(),
+            [](const ModelPart& part) {
+                return part.name.find("TRII9") == std::string::npos;
+            }), courseParts.end());
+
         float minX = 0.0f, maxX = 0.0f, minZ = 0.0f, maxZ = 0.0f;
-        if (calculateModelBoundsXZ(engine.trackMap, minX, maxX, minZ, maxZ)) {
-            engine.arenaMinX = minX; engine.arenaMaxX = maxX;
-            engine.arenaMinZ = minZ; engine.arenaMaxZ = maxZ;
-            engine.lastSafeX = std::clamp(0.0f,
-                minX + tuning::kVehicleCollisionRadius + 2.0f,
-                maxX - tuning::kVehicleCollisionRadius - 2.0f);
-            engine.lastSafeZ = std::clamp(0.0f,
-                minZ + tuning::kVehicleCollisionRadius + 2.0f,
-                maxZ - tuning::kVehicleCollisionRadius - 2.0f);
-            engine.vehicle.x = engine.lastSafeX;
-            engine.vehicle.z = engine.lastSafeZ;
-            LOGI("Track ready: X[%.2f, %.2f] Z[%.2f, %.2f], %zu meshes",
-                 minX, maxX, minZ, maxZ, engine.trackMap.parts.size());
+        if (!courseParts.empty() &&
+            calculateModelBoundsXZ(engine.trackMap, minX, maxX, minZ, maxZ)) {
+            const ModelPart& course = courseParts.front();
+            const float importedScale = std::sqrt(
+                course.nodeTransform[0] * course.nodeTransform[0] +
+                course.nodeTransform[1] * course.nodeTransform[1] +
+                course.nodeTransform[2] * course.nodeTransform[2]);
+            if (importedScale > 0.001f) {
+                engine.trackScale = 1.0f / importedScale;
+                engine.trackCenterX = (minX + maxX) * 0.5f;
+                engine.trackCenterZ = (minZ + maxZ) * 0.5f;
+                engine.trackBaseY = course.nodeTransform[13];
+                engine.arenaMinX = (minX - engine.trackCenterX) * engine.trackScale;
+                engine.arenaMaxX = (maxX - engine.trackCenterX) * engine.trackScale;
+                engine.arenaMinZ = (minZ - engine.trackCenterZ) * engine.trackScale;
+                engine.arenaMaxZ = (maxZ - engine.trackCenterZ) * engine.trackScale;
+                engine.vehicle.x = 0.0f;
+                engine.vehicle.z = 0.0f;
+                engine.vehicle.yaw = 0.0f;
+                engine.lastSafeX = 0.0f;
+                engine.lastSafeZ = 0.0f;
+                LOGI("Track normalized: scale=%.4f bounds X[%.2f, %.2f] Z[%.2f, %.2f]",
+                     engine.trackScale, engine.arenaMinX, engine.arenaMaxX,
+                     engine.arenaMinZ, engine.arenaMaxZ);
+            } else {
+                engine.trackMapLoaded = false;
+                LOGW("Track import scale invalid; practice arena fallback active");
+            }
         } else {
             engine.trackMapLoaded = false;
-            LOGW("Track GLB has invalid bounds; using fallback practice arena");
+            LOGW("No TRII9 course mesh found; practice arena fallback active");
         }
     } else {
-        LOGW("low_poly_race_track.glb not found/invalid; using fallback practice arena");
+        LOGW("low_poly_race_track.glb not found/invalid; practice arena fallback active");
     }
 
     writeStartupStage("native: audio asset loading started");

@@ -64,3 +64,13 @@ The white arena has one player car, a flat floor, tire marks, and GPU smoke. The
 - Neon GSR 1.0 is a portable GLES 3.0 spatial reconstruction/sharpening pass used with reduced-resolution render targets. It does not require compute shaders or vendor extensions, so the shader route is intended for PowerVR GLES 3.x compatibility.
 - PowerVR is detected from GL_RENDERER / GL_VENDOR and automatically uses 0.75 internal render scale plus portable GSR1. The Snapdragon SGSR preference is stored; without Qualcomm's official SDK/backend, enabling it selects portable GSR1 rather than official Qualcomm SGSR.
 - The spatial scaler has no motion-vector or temporal-history pass. Driver-level and visual validation still require a real PowerVR device.
+
+
+## Mobile controls, camera and map normalization
+
+- Mobile control textures use a 64dp icon size inside 86dp hit targets. Button mode has separate directional arrows; analog mode provides a left steering stick, while gas, brake and drift stay on the right.
+- Screen-left/right steering mapping is corrected at the Java input layer, and the selected control mode is stored in Android preferences.
+- Camera follow is set farther behind and lower for the normalized course, with reduced velocity lag, extra damping and lower drag-to-pan sensitivity.
+- Only the TRII9 course mesh of the Sketchfab GLB is used for map rendering and gameplay bounds. The two oversized imported plane meshes are excluded. The course is recentered and inverse-scaled using its imported node transform.
+- The contact shadow follows vehicle yaw/drift and subtly changes length and offset with speed. It remains a lightweight dynamic contact shadow, not full scene-wide shadow mapping.
+- Engine loop gain is increased from 0.17 to 0.30 before the existing soft limiter.

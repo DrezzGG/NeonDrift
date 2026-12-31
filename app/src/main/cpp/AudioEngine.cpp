@@ -219,7 +219,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(
         return oboe::DataCallbackResult::Continue;
     }
 
-    constexpr float kEngineGain = 0.17f;
+    constexpr float kEngineGain = 0.30f;
     constexpr float kSkidGain = 0.32f;
     constexpr float kOneShotMasterGain = 0.75f;
     constexpr float kRaceCueGain = 0.82f;
