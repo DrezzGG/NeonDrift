@@ -1,4 +1,5 @@
 #pragma once
+
 #include <android/asset_manager.h>
 #include <cstdint>
 #include <string>
@@ -36,10 +37,22 @@ struct ModelAsset {
 struct AudioClip {
     int sampleRate = 0;
     int channels = 0;
-    std::vector<std::int16_t> samples;
+    std::vector<float> pcm;
     bool loadedFromFile = false;
+
+    std::size_t frameCount() const {
+        return channels > 0 ? pcm.size() / static_cast<std::size_t>(channels) : 0;
+    }
+
+    bool valid() const {
+        return sampleRate > 0 && channels > 0 && !pcm.empty();
+    }
 };
 
 void makeFallbackVehicle(ModelAsset& output);
 bool loadGlbModel(AAssetManager* assetManager, const char* assetPath, ModelAsset& output);
+
+bool loadAudioClip(AAssetManager* assetManager, const char* assetPath, AudioClip& output);
+bool loadWavClip(AAssetManager* assetManager, const char* assetPath, AudioClip& output);
+bool loadMp3Clip(AAssetManager* assetManager, const char* assetPath, AudioClip& output);
 bool loadOggClip(AAssetManager* assetManager, const char* assetPath, AudioClip& output);
