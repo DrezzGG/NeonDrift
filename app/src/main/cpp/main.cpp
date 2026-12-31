@@ -130,6 +130,7 @@ struct RendererState {
     GLint hasTextureLocation = -1;
     GLint tintLocation = -1;
     GLint samplerLocation = -1;
+    GLint floorModeLocation = -1;
     bool ready = false;
 };
 
@@ -383,7 +384,7 @@ bool initializeRenderer(const ModelAsset& model,
         glGetUniformLocation(renderer.program, "uHasTexture");
     renderer.tintLocation = glGetUniformLocation(renderer.program, "uTint");
     renderer.samplerLocation = glGetUniformLocation(renderer.program, "uTexture");
-    const GLint floorModeLocation = glGetUniformLocation(renderer.program, "uFloorMode");
+    renderer.floorModeLocation = glGetUniformLocation(renderer.program, "uFloorMode");
 
     glGenBuffers(1, &renderer.vertexBuffer);
     glBindBuffer(GL_ARRAY_BUFFER, renderer.vertexBuffer);
@@ -397,7 +398,7 @@ bool initializeRenderer(const ModelAsset& model,
                  static_cast<GLsizeiptr>(model.indices.size() * sizeof(std::uint32_t)),
                  model.indices.data(), GL_STATIC_DRAW);
 
-remove showcase GPU upload    if (model.hasTexture && model.textureWidth > 0 && model.textureHeight > 0 &&
+    if (model.hasTexture && model.textureWidth > 0 && model.textureHeight > 0 &&
         !model.textureRgba.empty()) {
         glGenTextures(1, &renderer.texture);
         glBindTexture(GL_TEXTURE_2D, renderer.texture);
@@ -588,9 +589,6 @@ remove showcase GPU upload    if (model.hasTexture && model.textureWidth > 0 && 
     writeStartupStage(renderer.ready
         ? "native: renderer initialized"
         : "native: renderer initialization incomplete");
-    writeStartupStage(renderer.ready
-        ? "native: renderer initialized"
-        : "native: renderer initialization incomplete");
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
     glDisable(GL_CULL_FACE);
@@ -678,6 +676,19 @@ void drawFrame(EglState& egl, RendererState& renderer,
     glUniform1i(renderer.samplerLocation, 0);
     glActiveTexture(GL_TEXTURE0);
 
+    // Clean white floor: subtle procedural grid keeps spatial depth readable.
+    glBindBuffer(GL_ARRAY_BUFFER, renderer.groundVertexBuffer);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, renderer.groundIndexBuffer);
+    bindVertexLayout();
+    float groundModel[16];
+    mat4Translation(vehicle.x, 0.0f, vehicle.z, groundModel);
+    glUniformMatrix4fv(renderer.modelLocation, 1, GL_FALSE, groundModel);
+    glUniform1i(renderer.hasTextureLocation, 0);
+    glUniform1i(renderer.floorModeLocation, 1);
+    glUniform3f(renderer.tintLocation, 0.985f, 0.99f, 1.0f);
+    glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr);
+    glUniform1i(renderer.floorModeLocation, 0);
+
     // Runtime-generated geometry and soft shadow/tire marks share one lightweight pass.
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -743,19 +754,11 @@ void drawFrame(EglState& egl, RendererState& renderer,
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
 
-    // Clean white floor: subtle procedural grid keeps spatial depth readable.
-    glBindBuffer(GL_ARRAY_BUFFER, renderer.groundVertexBuffer);
-    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, renderer.groundIndexBuffer);
-    bindVertexLayout();
-    float groundModel[16];
-    mat4Translation(vehicle.x, 0.0f, vehicle.z, groundModel);
-    glUniformMatrix4fv(renderer.modelLocation, 1, GL_FALSE, groundModel);
-    glUniform1i(renderer.hasTextureLocation, 0);
-    glUniform1i(floorModeLocation, 1);
-    glUniform3f(renderer.tintLocation, 0.985f, 0.99f, 1.0f);
-    glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr);
-    glUniform1i(floorModeLocation, 0);
 
+    glUseProgram(renderer.program);
+    glUniformMatrix4fv(renderer.viewProjectionLocation, 1, GL_FALSE, viewProjection);
+    glUniform1i(renderer.samplerLocation, 0);
+    glActiveTexture(GL_TEXTURE0);
     if (renderer.texture != 0) glBindTexture(GL_TEXTURE_2D, renderer.texture);
     glUniform1i(renderer.hasTextureLocation, renderer.texture != 0 ? 1 : 0);
     glUniform1i(floorModeLocation, 0);
@@ -858,16 +861,13 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
     if (handbrake > 0.25f && car.speed > 4.0f && car.skidAmount > 0.12f &&
         engine.skidEmitTimer >= 0.055f) {
         engine.skidEmitTimer = 0.0f;
-        for (int side = -1; side <= 1; side += 2) {
-            SkidMark& mark = engine.skidMarks[engine.nextSkidMark];
-            mark.x = car.x;
-            mark.z = car.z;
-            mark.yaw = car.yaw + car.driftAngle;
-            mark.age = 0.0f;
-            engine.nextSkidMark =
-                (engine.nextSkidMark + 1) % engine.skidMarks.size();
-            (void)side;
-        }
+        SkidMark& mark = engine.skidMarks[engine.nextSkidMark];
+        mark.x = car.x;
+        mark.z = car.z;
+        mark.yaw = car.yaw + car.driftAngle;
+        mark.age = 0.0f;
+        engine.nextSkidMark =
+            (engine.nextSkidMark + 1) % engine.skidMarks.size();
     }
     for (SkidMark& mark : engine.skidMarks) {
         if (mark.age < 30.0f) mark.age += dt;
