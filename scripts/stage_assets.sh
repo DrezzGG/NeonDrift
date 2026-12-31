@@ -64,20 +64,28 @@ if [[ -f "$KENNEY_ZIP" ]]; then
         printf 'texture_entry=%s\n' "$TEXTURE_ENTRY"
         printf 'texture_output=models/Textures/colormap.png\n'
     } | tee "$MODEL_DIR/source_manifest.txt"
-    python3 - "$MODEL_DIR/hatchback-sports.glb" <<'PY'
-import json, struct, sys
-data = open(sys.argv[1], "rb").read()
+    python3 - "$MODEL_DIR/hatchback-sports.glb" "$MODEL_DIR/Textures/colormap.png" <<'PY'
+import json, os, struct, sys
+model_path, texture_path = sys.argv[1:3]
+data = open(model_path, "rb").read()
 if len(data) < 20 or data[:4] != b"glTF":
     raise SystemExit("Invalid GLB header")
 chunk_len, chunk_type = struct.unpack_from("<II", data, 12)
 if chunk_type != 0x4E4F534A or 20 + chunk_len > len(data):
     raise SystemExit("GLB JSON chunk missing or invalid")
 doc = json.loads(data[20:20+chunk_len].decode("utf-8"))
-for image in doc.get("images", []):
-    print("GLB image URI:", image.get("uri", "(embedded)"))
-for mesh in doc.get("meshes", []):
-    for primitive in mesh.get("primitives", []):
-        print("GLB primitive attributes:", ",".join(primitive.get("attributes", {}).keys()))
+image_uris = [image.get("uri", "") for image in doc.get("images", [])]
+if "Textures/colormap.png" not in image_uris:
+    raise SystemExit("GLB does not reference the expected Textures/colormap.png")
+if not os.path.isfile(texture_path) or os.path.getsize(texture_path) == 0:
+    raise SystemExit("GLB colormap texture file is missing or empty")
+primitives = [primitive for mesh in doc.get("meshes", [])
+              for primitive in mesh.get("primitives", [])]
+if not primitives or any("TEXCOORD_0" not in primitive.get("attributes", {})
+                         for primitive in primitives):
+    raise SystemExit("GLB mesh is missing TEXCOORD_0 UV coordinates")
+print("GLB image URI:", image_uris)
+print("Verified", len(primitives), "mesh primitives with TEXCOORD_0 and staged colormap.")
 PY
 else
     echo "::warning::kenney_car-kit.zip missing; legacy player model fallback may be used."

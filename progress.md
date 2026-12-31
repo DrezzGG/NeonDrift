@@ -17,7 +17,7 @@ This branch is moving from the asset/audio staging foundation to a small playabl
 - The script validates GLB and PNG signatures and logs the model image URI and UV attributes.
 - Root archive `mobile-controls-1.0.zip` is extracted into `app/src/main/assets/ui/mobile_controls/`; its 1,435-file manifest is at `ui/mobile_controls_manifest.txt`. Its included `License.txt` identifies Kenney Mobile Controls 1.0 as CC0.
 - The GLB loader now stores UV0 values and decodes PNG image bytes via stb_image v2.34. OpenGL texture upload and visible model rendering are implemented in the native loop.
-- Mobile controls are layered as Android touch buttons over GameActivity and use native input state.
+- Mobile controls are layered as Android touch buttons over GameActivity and use native input state. The five buttons use Kenney `Sprites/Style F/Default/` assets: `direction_left.png`, `direction_right.png`, `button_circle.png` (GAS), `button_square.png` (BRAKE), and `button_hexagon.png` (DRIFT). PNG sprites are scaled to density-aware 42 dp icons.
 
 ## Touch input and vehicle model
 
@@ -44,8 +44,7 @@ This branch is moving from the asset/audio staging foundation to a small playabl
 
 ## Next continuation steps
 
-1. Inspect the extracted mobile-controls image manifest and select the correct Kenney button art for each action. The UI has filename-hint lookup with a readable drawn fallback if a matching named image is absent.
-2. Build and fix C++/Java compiler issues, then inspect APK entries and native startup logs.
-3. Validate PNG/UV mapping, model facing/scale, and touch layout on an Android device.
-4. Tune handling with acceleration/braking curves, grip, counter-steer, drift transition, and skid-audio threshold.
-5. Only map Scribe SFX events after listening/identifying the source bank clips; never play the full MP3 as an effect.
+1. Confirm the latest Style F sprite UI compiles and recheck APK asset paths on the newest branch head.
+2. Validate texture UV orientation, car facing/scale, overlay placement, and multitouch behavior on an Android device.
+3. Tune handling with grip, counter-steer, drift transitions, and the tire-squeal threshold after hands-on testing.
+4. Keep Scribe's SuperTuxKart sound-effects MP3 as a non-autoplay source bank until individual clips are identified and mapped; never play the whole MP3 as one effect.
