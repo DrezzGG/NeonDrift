@@ -56,7 +56,7 @@ bool createEgl(ANativeWindow* window, EglState& state) {
         return false;
     }
 
-    const EGLint configAttributes[] = {
+    if (!eglBindAPI(EGL_OPENGL_ES_API)) {\n        LOGE("eglBindAPI failed: 0x%x", eglGetError());\n        destroyEgl(state);\n        return false;\n    }\n\n    const EGLint configAttributes[] = {
         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
         EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
         EGL_RED_SIZE, 8,
