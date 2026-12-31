@@ -51,6 +51,7 @@ public final class MainActivity extends GameActivity {
             "FREE ROAM", "TIME ATTACK • 60s", "DRIFT SCORE"
     };
     private static final int COIN_SCORE_STEP = 2500;
+    private static final int DRIFT_MISSION_TARGET = 5000;
     private static final int TIME_ATTACK_MILLIS = 60000;
 
     private boolean nativeLibraryLoaded;
@@ -243,11 +244,19 @@ public final class MainActivity extends GameActivity {
         String detail;
         if (selectedDriveMode == 1) {
             long remaining = Math.max(0L, TIME_ATTACK_MILLIS - elapsed);
-            detail = "T-" + ((remaining + 999L) / 1000L) + "s  •  " +
-                    score + " / " + COIN_SCORE_STEP + " PTS";
-            if (nativeIsTimeAttackComplete()) detail = "TIME UP  •  " + score + " PTS";
+            if (nativeIsTimeAttackComplete()) {
+                detail = score >= DRIFT_MISSION_TARGET
+                        ? "TIME UP  •  MISSION COMPLETE"
+                        : "TIME UP  •  TARGET MISSED";
+            } else {
+                detail = "T-" + ((remaining + 999L) / 1000L) + "s  •  " +
+                        score + " / " + DRIFT_MISSION_TARGET + " PTS";
+            }
         } else if (selectedDriveMode == 2) {
-            detail = score + " PTS  •  x" + combo + " COMBO";
+            detail = score >= DRIFT_MISSION_TARGET
+                    ? "MISSION COMPLETE  •  x" + combo + " COMBO"
+                    : "MISSION " + score + " / " + DRIFT_MISSION_TARGET +
+                      "  •  x" + combo + " COMBO";
         } else {
             detail = "FREE ROAM";
         }

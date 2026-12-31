@@ -128,3 +128,11 @@ The root assetpack ZIP contains four nested Kenney City Kit packs. A small subse
 - Race collision samples the footprint centre, four corners, and four edge midpoints against upward-facing triangles from the imported track surface. The start heading is validated so the selected car begins fully on the asphalt.
 - City Kit obstacle boxes are generated from the placed model's geometry and transform. Road pieces are intentionally non-solid; buildings, trees, fences, street lights, cones, and barriers are solid.
 - The procedural city includes connected 14-unit road tiles and marked drift-parking bays beside a roundabout; the Infinity Flat Sandbox remains open.
+
+
+## Drive modes and mission target — 2026-12-31
+
+- Free Roam remains untimed; Time Attack starts on the first drive input and runs for 60 seconds; Drift Score remains an endless combo-scoring mode.
+- The Time Attack and Drift Score HUD both use a 5,000-point drift mission objective. The Time Attack result reports complete or missed when its timer expires.
+- Score and combo are computed from vehicle speed, yaw slip, lateral velocity, and skid activity. Best score and wallet coins are saved locally by the Android UI.
+- This is an initial scoring mission, not yet a checkpoint/lap system. Ghost replay and a variety of mission types remain future work.

@@ -67,14 +67,18 @@ This branch is moving from the asset/audio staging foundation to a small playabl
 - [x] Emit smoke/dust from the selected model's rear-wheel contact points, matching the continuous tire-mark strips.
 - [ ] Device visual/performance tuning is pending; smoke is a layered sprite volume approximation, not ray-marched volumetrics.
 - [x] Inventory nested archives in root assetpack.zip and identify suitable GLBs/textures without bundling unused kit content.
-- [x] Extract and stage only selected GLB/texture assets from City Kit Commercial, Industrial, Roads, and Suburban (CI verification is still pending).
+- [x] Extract and stage only selected GLB/texture assets from City Kit Commercial, Industrial, Roads, and Suburban (CI run #103 verified APK packaging).
 - [x] Add a persistent map selector for Infinity Flat Sandbox, Race Map, and Infinity Procedural Generation Sandbox in both the main menu and in-game HUD.
 - [x] Keep the supplied race circuit, compose an initial City Kit sandbox block, and use the available roundabout tile as a drift-parking substitute; add map-aware collision for the race road surface and city props.
-- [x] Tie race-map collision to extracted upward-facing road triangles and a five-point oriented vehicle footprint, not the imported model's broad rectangular bounds.
+- [x] Tie race-map collision to extracted upward-facing road triangles and a nine-point footprint calculated from the selected vehicle's actual geometry.
+- [x] Derive City Kit prop collision boxes from placed GLB geometry and use the selected vehicle footprint for obstacle overlap tests.
 
 ### Stage 3: modes and progression
-- [ ] Free roam, time attack, drift score/combo, missions, and best-lap ghost.
-- [ ] Saved coins, garage, paint, wheels, underglow, upgrades, and saved best scores.
+- [x] Free Roam, 60-second Time Attack drift challenge, and endless Drift Score with a live combo multiplier.
+- [x] Add a 5,000-point drift mission target with live progress, completion, and Time Attack timeout result in the HUD.
+- [x] Persist local best drift score and coin balance; award one coin per 2,500 earned points per run.
+- [ ] Add circuit checkpoints, lap time records, and best-lap ghost replay.
+- [ ] Build garage customization: paint, wheels, underglow, handling upgrades, and saved upgrade state.
 
 ### Stage 4: city life, graphics, and UI
 - [ ] NPC traffic, physical cones/tires, traffic lights, neon signs.
@@ -184,3 +188,12 @@ Known asset substitution:
 - [x] City obstacle collision bounds now come from the same placed GLB geometry used for rendering, instead of guessed generic boxes. Road tiles remain driveable.
 - [x] City Kit road tiles are connected edge-to-edge, buildings and urban props are scaled up, and a cone/barrier slalom plus procedural parking-bay markings form the initial drift-parking area.
 - [ ] Physical Android-device visual/collision checks remain outstanding; CI verifies compilation and asset packaging, not gameplay feel.
+
+
+## Stage 3A mission objective — 2026-12-31
+
+- Drift Score now presents a clear 5,000-point single-session mission objective with live progress and a completion state.
+- Time Attack uses the same 5,000-point target within its 60-second run and reports whether the target was reached when time expires.
+- Coin rewards remain a separate local progression counter at one coin per 2,500 points; best drift score and coin balance persist in app preferences.
+- Ghost lap, circuit checkpoints, full mission variety, and garage customization remain open items for Stage 3B/Stage 4.
+- CI run #103 passed build, JNI export checks for arm64-v8a/armeabi-v7a, APK asset checks, and artifact upload. Device runtime testing remains outstanding.
