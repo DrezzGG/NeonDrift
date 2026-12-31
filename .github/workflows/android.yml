@@ -101,6 +101,31 @@ jobs:
               "assets/models/car_models_manifest.txt",
               "assets/models/cars/Textures/colormap.png",
               "assets/ui/mobile_controls_manifest.txt",
+              "assets/citykit/commercial/building-a.glb",
+              "assets/citykit/commercial/building-f.glb",
+              "assets/citykit/commercial/building-skyscraper-a.glb",
+              "assets/citykit/commercial/Textures/colormap.png",
+              "assets/citykit/industrial/building-b.glb",
+              "assets/citykit/industrial/shipping-container-a.glb",
+              "assets/citykit/industrial/Textures/colormap.png",
+              "assets/citykit/roads/road-straight.glb",
+              "assets/citykit/roads/road-crossroad.glb",
+              "assets/citykit/roads/road-roundabout.glb",
+              "assets/citykit/roads/construction-cone.glb",
+              "assets/citykit/roads/construction-barrier.glb",
+              "assets/citykit/roads/traffic-light-object-vertical.glb",
+              "assets/citykit/roads/light-square.glb",
+              "assets/citykit/roads/Textures/colormap.png",
+              "assets/citykit/suburban/building-type-a.glb",
+              "assets/citykit/suburban/tree-large.glb",
+              "assets/citykit/suburban/tree-small.glb",
+              "assets/citykit/suburban/fence.glb",
+              "assets/citykit/suburban/Textures/colormap.png",
+              "assets/citykit/licenses/commercial-License.txt",
+              "assets/citykit/licenses/industrial-License.txt",
+              "assets/citykit/licenses/roads-License.txt",
+              "assets/citykit/licenses/suburban-License.txt",
+              "assets/citykit_manifest.txt",
           ] + [
               "assets/models/cars/" + name + ".glb" for name in car_models
           ]
@@ -109,6 +134,7 @@ jobs:
               related = sorted(name for name in names
                                if name.startswith("assets/models/")
                                or name.startswith("assets/ui/"))
+              related += sorted(name for name in names if name.startswith("assets/citykit/"))
               print("\\n".join(related))
               missing = [name for name in required if name not in names]
               if missing:
@@ -125,7 +151,26 @@ jobs:
               expected = {name + ".glb" for name in car_models}
               if staged != expected or len(staged) != 25:
                   raise SystemExit("Car model manifest does not match the expected 25 GLB files")
-              print("Verified all 25 vehicle models and the shared colormap in " + apk)
+              city_manifest = archive.read("assets/citykit_manifest.txt").decode("utf-8")
+              city_entries = {line.strip() for line in city_manifest.splitlines() if line.strip()}
+              expected_city_models = {
+                  "commercial/building-a.glb", "commercial/building-f.glb",
+                  "commercial/building-skyscraper-a.glb",
+                  "industrial/building-b.glb", "industrial/shipping-container-a.glb",
+                  "roads/road-straight.glb", "roads/road-crossroad.glb",
+                  "roads/road-roundabout.glb", "roads/construction-cone.glb",
+                  "roads/construction-barrier.glb",
+                  "roads/traffic-light-object-vertical.glb", "roads/light-square.glb",
+                  "suburban/building-type-a.glb", "suburban/tree-large.glb",
+                  "suburban/tree-small.glb", "suburban/fence.glb",
+              }
+              if not expected_city_models.issubset(city_entries):
+                  raise SystemExit("City Kit manifest is missing selected GLB source paths")
+              for model in expected_city_models:
+                  asset_name = "assets/citykit/" + model
+                  if not archive.read(asset_name).startswith(b"glTF"):
+                      raise SystemExit("Invalid City Kit GLB: " + asset_name)
+              print("Verified vehicle models and City Kit map assets in " + apk)
           PY
           done
 

@@ -95,3 +95,13 @@ Asset inventory:
 - This commit adds a deterministic CI inventory for nested archives in `assetpack.zip`. It records GLB and texture paths so the next map stage can select a small, deliberate runtime asset set instead of copying all commercial kit files into the APK.
 - Device-level validation remains outstanding.
 
+
+
+## Stage 2A — City Kit asset pipeline
+
+- [x] Confirmed the root assetpack.zip contains commercial, industrial, roads, and suburban City Kit archives.
+- [x] The staging script extracts a compact selection of GLB assets, one shared GLB colormap per pack, and the supplied license files without unpacking the full source collection into the APK.
+- [x] CI verifies selected City Kit GLB signatures, textures, and the manifest in every debug APK.
+- [ ] Runtime city composition, the three-map selector, and map-aware collision are the next Stage 2 steps.
+
+Selected assets are staged under app/src/main/assets/citykit/: commercial buildings, industrial building/container, road straight/crossroad/roundabout, cones, barriers, traffic light, street light, suburban building/trees/fence. The source archive stays at repository root and is not packaged into the APK.

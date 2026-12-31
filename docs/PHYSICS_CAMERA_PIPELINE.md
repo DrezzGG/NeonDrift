@@ -84,3 +84,8 @@ The white arena has one player car, a flat floor, tire marks, and GPU smoke. The
 - Rear-wheel contact points are taken from selected GLB wheel nodes when available; skid marks link consecutive contact samples as continuous strips. Smoke uses the same rear-wheel emit points, and collision impacts add a small spark particle type.
 - The picker now prevents its inner vehicle list from losing vertical swipe gestures to the modal panel's parent scroll view.
 - GPU smoke and sparks remain a 128-particle GLES path with CPU fallback; this is a lightweight effect, not ray-marched volumetric smoke.
+
+
+## Stage 2A — map asset pipeline
+
+The root assetpack ZIP contains four nested Kenney City Kit packs. A small subset is staged into Android assets by scripts/stage_assets.sh, retaining original GLB data, each pack's shared GLB colormap, and the supplied license text. CI checks selected roads, buildings, props, textures, and the manifest in every APK. The complete source archive is not copied into the APK.
