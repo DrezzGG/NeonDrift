@@ -6,7 +6,7 @@ This file records the source and license information currently known. User-suppl
 
 | Asset | Source | License | Notes |
 |---|---|---|---|
-| app/src/main/assets/models/player_car.glb | Kenney, Car Kit 3.1, Models/GLB format/hatchback-sports.glb | CC0 1.0 Universal | The supplied ZIP's License.txt states CC0 1.0. Credit to Kenney / www.kenney.nl is appreciated but not required. Build workflow extracts this one model from kenney_car-kit.zip when the ZIP is uploaded at the repository root on branch assets. |
+| app/src/main/assets/models/player_car.glb | Kenney, Car Kit 3.1, Models/GLB format/hatchback-sports.glb | CC0 1.0 Universal | The supplied ZIP's License.txt states CC0 1.0. Credit to Kenney / www.kenney.nl is appreciated but not required. The selected GLB has been extracted from the chat attachment; it can be uploaded directly to this path. Alternatively, the build workflow can extract it from kenney_car-kit.zip at the repository root on branch assets. |
 | audio/engine/loop_0.wav through loop_5.wav | Uploaded by project owner to branch assets | **TBD — original source/license not provided** | Mono PCM WAV, 16-bit, 44.1 kHz. Used as six configurable engine RPM layers. |
 | audio/sfx/tires_squal_loop.wav | Uploaded by project owner to branch assets | **TBD — original source/license not provided** | Mono PCM WAV, 24-bit, 96 kHz. Used as tire skid/squeal loop. |
 | audio/unclassified/sfx_kart_game.mp3 | Uploaded by project owner to branch assets | **TBD — original source/license not provided** | MPEG-1 Layer III, 44.1 kHz, 192 kbps, approximately 81.9 seconds. ID3 encoder tag reports GarageBand 5.1C. Audible contents were not verified; it is packaged but not auto-played. |
