@@ -155,3 +155,9 @@ Known asset substitution:
 - CI run #97 reached native compilation and failed because two extra raw-string closing delimiters were introduced while merging the latest particle compute and draw shader blocks into the map runtime. The City Kit staging step had already passed.
 - Removed only the duplicate delimiters; shader contents, map logic, typed 256-particle smoke/dust/spark logic, and existing runtime features remain unchanged.
 - A corrected build gate is required before Stage 3 work begins.
+
+
+## Stage 2 build repair — 2026-12-31
+
+- The first combined map/typed-particle build exposed ambiguous raw-string boundaries in the three new shader source literals. Each literal now uses a distinct C++ raw-string delimiter (`ND_COMPUTE`, `ND_PARTICLE_VERTEX`, `ND_PARTICLE_FRAGMENT`) to make the boundaries unambiguous.
+- The map and particle feature code is unchanged by this compile repair; rerun both Android ABI builds and package checks before starting Stage 3.

@@ -972,7 +972,7 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
                  initialParticles.data(), GL_DYNAMIC_DRAW);
 
     if (glMajor > 3 || (glMajor == 3 && glMinor >= 1)) {
-        static const char* computeSource = R"(
+        static const char* computeSource = R"ND_COMPUTE(
             #version 310 es
             layout(local_size_x = 64) in;
             struct Particle { vec4 positionLife; vec4 velocitySize; vec4 effectData; };
@@ -993,7 +993,7 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
                 particles[i].velocitySize.y += gravity * dt;
                 particles[i].positionLife.w -= dt;
             }
-        )";
+        )ND_COMPUTE";
         const GLuint computeShader = glCreateShader(GL_COMPUTE_SHADER);
         glShaderSource(computeShader, 1, &computeSource, nullptr);
         glCompileShader(computeShader);
@@ -1012,7 +1012,7 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
         glDeleteShader(computeShader);
     }
 
-    static const char* particleVertex = R"(
+    static const char* particleVertex = R"ND_PARTICLE_VERTEX(
         #version 300 es
         layout(location=0) in vec4 aPositionLife;
         layout(location=1) in vec4 aVelocitySize;
@@ -1028,8 +1028,8 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
             vType = aEffectData.x;
             vSeed = aEffectData.y;
         }
-    )";
-    static const char* particleFragment = R"(
+    )ND_PARTICLE_VERTEX";
+    static const char* particleFragment = R"ND_PARTICLE_FRAGMENT(
         #version 300 es
         precision mediump float;
         in float vLife;
@@ -1064,7 +1064,7 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
                 outColor = vec4(0.54, 0.57, 0.60, alpha);
             }
         }
-    )";
+    )ND_PARTICLE_FRAGMENT";
     const GLuint particleVs = compileShader(GL_VERTEX_SHADER, particleVertex);
     const GLuint particleFs = compileShader(GL_FRAGMENT_SHADER, particleFragment);
     if (particleVs != 0 && particleFs != 0) {
