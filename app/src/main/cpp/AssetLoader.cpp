@@ -6,6 +6,9 @@
 #include <cctype>
 #include <android/log.h>
 #include "third_party/cgltf.h"
+#define STBI_ONLY_PNG
+#define STB_IMAGE_IMPLEMENTATION
+#include "third_party/stb_image.h"
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -18,6 +21,7 @@ namespace {
 constexpr const char* kLogTag = "NeonDriftAssets";
 constexpr std::size_t kMaxModelBytes = 32u * 1024u * 1024u;
 constexpr std::size_t kMaxAudioBytes = 64u * 1024u * 1024u;
+constexpr std::size_t kMaxImageBytes = 16u * 1024u * 1024u;
 #define ASSET_LOGI(...) __android_log_print(ANDROID_LOG_INFO, kLogTag, __VA_ARGS__)
 #define ASSET_LOGW(...) __android_log_print(ANDROID_LOG_WARN, kLogTag, __VA_ARGS__)
 #define ASSET_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, kLogTag, __VA_ARGS__)
@@ -109,6 +113,126 @@ void appendBoxPart(ModelAsset& out, const Vec3& c, const Vec3& h,
     part.indexCount = static_cast<std::uint32_t>(out.indices.size()) - part.firstIndex;
     out.parts.push_back(part);
 }
+
+std::string normalizeAssetPath(const std::string& input) {
+    std::vector<std::string> parts;
+    std::string current;
+    auto flush = [&]() {
+        if (current.empty() || current == ".") {
+            current.clear();
+            return;
+        }
+        if (current == "..") {
+            if (!parts.empty()) parts.pop_back();
+            current.clear();
+            return;
+        }
+        parts.push_back(current);
+        current.clear();
+    };
+    for (char ch : input) {
+        if (ch == '/') flush();
+        else current.push_back(ch);
+    }
+    flush();
+    std::string output;
+    for (const auto& part : parts) {
+        if (!output.empty()) output += '/';
+        output += part;
+    }
+    return output;
+}
+
+bool loadModelTexture(AAssetManager* manager, const char* modelPath,
+                      const cgltf_data* data, ModelAsset& output) {
+    if (manager == nullptr || data == nullptr) return false;
+    const std::string model = modelPath != nullptr ? modelPath : "models/hatchback-sports.glb";
+    const std::size_t slash = model.find_last_of('/');
+    const std::string modelDirectory =
+        slash == std::string::npos ? std::string() : model.substr(0, slash);
+
+    for (cgltf_size i = 0; i < data->images_count; ++i) {
+        const cgltf_image& image = data->images[i];
+        std::vector<unsigned char> compressed;
+        const unsigned char* source = nullptr;
+        std::size_t sourceSize = 0;
+        std::string sourceName;
+
+        if (image.uri != nullptr && std::strncmp(image.uri, "data:", 5) != 0) {
+            std::string uri(image.uri);
+            const std::size_t suffix = uri.find_first_of("?#");
+            if (suffix != std::string::npos) uri.resize(suffix);
+            std::replace(uri.begin(), uri.end(), static_cast<char>(92), '/');
+            const std::string relative = normalizeAssetPath(modelDirectory + "/" + uri);
+            const std::vector<std::string> candidates = {
+                relative,
+                "models/Textures/colormap.png",
+                "Textures/colormap.png"
+            };
+            bool read = false;
+            for (const auto& candidate : candidates) {
+                if (candidate.empty()) continue;
+                if (readAsset(manager, candidate.c_str(), kMaxImageBytes, compressed)) {
+                    source = compressed.data();
+                    sourceSize = compressed.size();
+                    sourceName = candidate;
+                    read = true;
+                    break;
+                }
+            }
+            if (!read) {
+                ASSET_LOGW("External GLB image not found: %s (Kenney colormap fallback also checked)",
+                           image.uri);
+                continue;
+            }
+        } else if (image.buffer_view != nullptr &&
+                   image.buffer_view->buffer != nullptr &&
+                   image.buffer_view->buffer->data != nullptr) {
+            const cgltf_buffer_view* view = image.buffer_view;
+            const auto* bytes = static_cast<const unsigned char*>(view->buffer->data);
+            if (view->offset > view->buffer->size ||
+                view->size > view->buffer->size - view->offset ||
+                view->size > kMaxImageBytes) {
+                ASSET_LOGW("Embedded GLB image has invalid bounds");
+                continue;
+            }
+            source = bytes + view->offset;
+            sourceSize = view->size;
+            sourceName = "embedded GLB image";
+        } else if (image.uri != nullptr) {
+            ASSET_LOGW("Data-URI GLB images are not supported by this asset loader");
+            continue;
+        }
+
+        if (source == nullptr || sourceSize == 0 ||
+            sourceSize > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            continue;
+        }
+        int width = 0, height = 0, channels = 0;
+        stbi_uc* rgba = stbi_load_from_memory(
+            source, static_cast<int>(sourceSize), &width, &height, &channels, 4);
+        if (rgba == nullptr || width <= 0 || height <= 0 ||
+            static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) >
+                (16u * 1024u * 1024u)) {
+            if (rgba != nullptr) stbi_image_free(rgba);
+            ASSET_LOGW("Could not decode GLB image: %s", sourceName.c_str());
+            continue;
+        }
+        const std::size_t byteCount =
+            static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u;
+        output.textureRgba.assign(rgba, rgba + byteCount);
+        stbi_image_free(rgba);
+        output.textureWidth = width;
+        output.textureHeight = height;
+        output.hasTexture = true;
+        ASSET_LOGI("Loaded GLB texture %s: %dx%d RGBA", sourceName.c_str(),
+                   width, height);
+        return true;
+    }
+    ASSET_LOGW("GLB has no decodable PNG texture; geometry will render with fallback material");
+    return false;
+}
+
 void useFallback(ModelAsset& out, const char* path, const char* reason) {
     ASSET_LOGW("Using primitive vehicle fallback for %s: %s",
                path != nullptr ? path : "(null)", reason);
@@ -185,6 +309,8 @@ bool loadGlbModel(AAssetManager* manager, const char* path, ModelAsset& out) {
         return false;
     }
 
+    (void)loadModelTexture(manager, path, data, out);
+
     std::uint32_t primitiveCount = 0;
     bool failed = false;
     for (cgltf_size ni = 0; ni < data->nodes_count && !failed; ++ni) {
@@ -208,10 +334,13 @@ bool loadGlbModel(AAssetManager* manager, const char* path, ModelAsset& out) {
 
             const cgltf_accessor* positions = nullptr;
             const cgltf_accessor* normals = nullptr;
+            const cgltf_accessor* texCoords = nullptr;
             for (cgltf_size ai = 0; ai < primitive->attributes_count; ++ai) {
                 const cgltf_attribute& attribute = primitive->attributes[ai];
                 if (attribute.type == cgltf_attribute_type_position) positions = attribute.data;
                 if (attribute.type == cgltf_attribute_type_normal) normals = attribute.data;
+                if (attribute.type == cgltf_attribute_type_texcoord && attribute.index == 0)
+                    texCoords = attribute.data;
             }
 
             if (positions == nullptr || positions->count == 0 ||
@@ -236,6 +365,13 @@ bool loadGlbModel(AAssetManager* manager, const char* path, ModelAsset& out) {
                 ModelVertex vertex{};
                 vertex.position[0] = p[0]; vertex.position[1] = p[1]; vertex.position[2] = p[2];
                 vertex.normal[0] = n[0]; vertex.normal[1] = n[1]; vertex.normal[2] = n[2];
+                if (texCoords != nullptr && vi < texCoords->count) {
+                    float uv[2] = {0.0f, 0.0f};
+                    if (cgltf_accessor_read_float(texCoords, vi, uv, 2)) {
+                        vertex.texCoord[0] = uv[0];
+                        vertex.texCoord[1] = uv[1];
+                    }
+                }
                 out.vertices.push_back(vertex);
             }
             if (failed) break;

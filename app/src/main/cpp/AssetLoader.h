@@ -9,6 +9,7 @@
 struct ModelVertex {
     float position[3];
     float normal[3];
+    float texCoord[2];
 };
 
 struct ModelPart {
@@ -30,6 +31,10 @@ struct ModelAsset {
     std::vector<ModelVertex> vertices;
     std::vector<std::uint32_t> indices;
     std::vector<ModelPart> parts;
+    std::vector<unsigned char> textureRgba;
+    int textureWidth = 0;
+    int textureHeight = 0;
+    bool hasTexture = false;
     std::uint32_t primitiveCount = 0;
     bool loadedFromFile = false;
     bool usingFallback = false;
