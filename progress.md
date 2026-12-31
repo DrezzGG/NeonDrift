@@ -49,3 +49,37 @@ This branch is moving from the asset/audio staging foundation to a small playabl
 2. Validate texture UV orientation, car facing/scale, overlay placement, and multitouch behavior on an Android device.
 3. Tune handling with grip, counter-steer, drift transitions, and the tire-squeal threshold after hands-on testing.
 4. Keep Scribe's SuperTuxKart sound-effects MP3 as a non-autoplay source bank until individual clips are identified and mapped; never play the whole MP3 as one effect.
+
+
+## Roadmap continuation — 2026-12-31
+
+### Stage 1: handling, touch semantics, and drift feedback
+- [x] Keep existing asset-backed touch sprites; reuse button_square.png for reverse and button_hexagon.png for BRAKE/drift.
+- [x] Separate vehicle world velocity from body yaw; add lateral grip loss, handbrake grip reduction, reverse, body roll, and drift-aware camera roll.
+- [x] Connect rear-wheel skid strips continuously between consecutive wheel contact samples; use the same points for drift smoke.
+- [x] Add light collision sparks and improve smoke particle size/lifetime.
+- [x] Fix vehicle-picker nested scrolling.
+- [ ] Confirm build on both ABIs; device handling and visual tuning still require Android hardware.
+
+### Stage 2: map set and collision
+- [ ] Extract and stage selected GLB/texture assets from root assetpack.zip (City Kit Commercial, Industrial, Roads, and Suburban).
+- [ ] Add map selection for Infinity Flat Sandbox, Race Map, and Infinity Procedural Sandbox.
+- [ ] Build a city free-roam scene plus a circuit and drift-parking layout from the available kits; add map-aware collision for road edges and props.
+- [ ] Keep race-map collision tied to actual road triangles, not rectangular import bounds.
+
+### Stage 3: modes and progression
+- [ ] Free roam, time attack, drift score/combo, missions, and best-lap ghost.
+- [ ] Saved coins, garage, paint, wheels, underglow, upgrades, and saved best scores.
+
+### Stage 4: city life, graphics, and UI
+- [ ] NPC traffic, physical cones/tires, traffic lights, neon signs.
+- [ ] Sunset/night sky, street/headlights, lit windows, wet-road reflections, bloom/color grading, and rain option.
+- [ ] Neon menu/HUD, speedometer, minimap, combo, pause/settings, and credits; preserve existing settings and touch modes.
+
+### Stage 5: audio polish
+- [ ] Keep speed-linked engine and drift-angle tire squeal; wire collision cues, countdown, and music events when appropriate licensed cues are available.
+
+Asset inventory:
+- assetpack.zip is present at repository root and contains four nested archives: City Kit Commercial 2.1, Industrial 2.0, Roads, and Suburban 2.0.
+- Roads GLBs include road straights/curves/intersections, construction barriers and cones, traffic-light objects, and street-light fixtures. City Kit GLBs include commercial/industrial/suburban buildings.
+- The archive does not contain a ready-made finished city or drift-parking map; these layouts must be composed from the kit pieces and procedural road/ground geometry.

@@ -74,3 +74,13 @@ The white arena has one player car, a flat floor, tire marks, and GPU smoke. The
 - Only the TRII9 course mesh of the Sketchfab GLB is used for map rendering and gameplay bounds. The two oversized imported plane meshes are excluded. The course is recentered and inverse-scaled using its imported node transform.
 - The contact shadow follows vehicle yaw/drift and subtly changes length and offset with speed. It remains a lightweight dynamic contact shadow, not full scene-wide shadow mapping.
 - Engine loop gain is increased from 0.17 to 0.30 before the existing soft limiter.
+
+
+## Stage 1 — handling and drift feedback
+
+- Replaced the scalar-only slide approximation with independent world-space vehicle velocity and body yaw. Longitudinal drive/reverse, lateral grip loss, and handbrake rear-grip reduction are evaluated in the fixed physics step.
+- Reverse is now a distinct input: it first slows forward motion, then accelerates backwards. The BRAKE touch action is the drift/handbrake action.
+- Body roll and drift camera roll are tied to slip rather than rotating the whole vehicle to face its velocity.
+- Rear-wheel contact points are taken from selected GLB wheel nodes when available; skid marks link consecutive contact samples as continuous strips. Smoke uses the same rear-wheel emit points, and collision impacts add a small spark particle type.
+- The picker now prevents its inner vehicle list from losing vertical swipe gestures to the modal panel's parent scroll view.
+- GPU smoke and sparks remain a 128-particle GLES path with CPU fallback; this is a lightweight effect, not ray-marched volumetric smoke.

@@ -64,8 +64,8 @@ public final class MainActivity extends GameActivity {
     private boolean leftPressed;
     private boolean rightPressed;
     private boolean throttlePressed;
-    private boolean brakePressed;
-    private boolean handbrakePressed;
+    private boolean reversePressed;
+    private boolean driftPressed;
 
     private static native void nativeSetControls(
             float throttle, float brake, float steering, float handbrake);
@@ -124,7 +124,7 @@ public final class MainActivity extends GameActivity {
     @Override
     protected void onPause() {
         leftPressed = rightPressed = throttlePressed = false;
-        brakePressed = handbrakePressed = false;
+        reversePressed = driftPressed = false;
         analogSteering = 0.0f;
         sendControlState();
         if (nativeLibraryLoaded) nativeSetPaused(true);
@@ -156,8 +156,8 @@ public final class MainActivity extends GameActivity {
                 ? -analogSteering
                 : (leftPressed ? 1.0f : 0.0f) - (rightPressed ? 1.0f : 0.0f);
         nativeSetControls(throttlePressed ? 1.0f : 0.0f,
-                brakePressed ? 1.0f : 0.0f, steering,
-                handbrakePressed ? 1.0f : 0.0f);
+                reversePressed ? 1.0f : 0.0f, steering,
+                driftPressed ? 1.0f : 0.0f);
     }
 
     private TextView makeControl(String label, String description, String spriteFile) {
@@ -350,7 +350,7 @@ public final class MainActivity extends GameActivity {
         if (!drivingStarted) return;
         uiPaused = true;
         leftPressed = rightPressed = throttlePressed = false;
-        brakePressed = handbrakePressed = false;
+        reversePressed = driftPressed = false;
         analogSteering = 0.0f;
         sendControlState();
         nativeSetPaused(true);
@@ -581,12 +581,12 @@ public final class MainActivity extends GameActivity {
         addTouchButton(controlOverlay, "GAS", "Accelerate",
                 "button_circle.png", Gravity.BOTTOM | Gravity.END,
                 0, 0, 14, 18, () -> throttlePressed = true, () -> throttlePressed = false);
-        addTouchButton(controlOverlay, "BRK", "Brake",
+        addTouchButton(controlOverlay, "REV", "Reverse gear",
                 "button_square.png", Gravity.BOTTOM | Gravity.END,
-                0, 0, 106, 18, () -> brakePressed = true, () -> brakePressed = false);
-        addTouchButton(controlOverlay, "DRIFT", "Handbrake and drift",
+                0, 0, 106, 18, () -> reversePressed = true, () -> reversePressed = false);
+        addTouchButton(controlOverlay, "BRAKE", "Brake and drift",
                 "button_hexagon.png", Gravity.BOTTOM | Gravity.END,
-                0, 0, 60, 108, () -> handbrakePressed = true, () -> handbrakePressed = false);
+                0, 0, 60, 108, () -> driftPressed = true, () -> driftPressed = false);
     }
 
     private void addAnalogStick(FrameLayout overlay) {
@@ -793,6 +793,20 @@ public final class MainActivity extends GameActivity {
         LinearLayout choices = new LinearLayout(this);
         choices.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(choices);
+        scroll.setFillViewport(false);
+        scroll.setVerticalScrollBarEnabled(true);
+        scroll.setScrollbarFadingEnabled(false);
+        scroll.setNestedScrollingEnabled(true);
+        // Keep swipes with the nested vehicle list instead of the modal parent.
+        scroll.setOnTouchListener((view, event) -> {
+            final int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
+                view.getParent().requestDisallowInterceptTouchEvent(true);
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                view.getParent().requestDisallowInterceptTouchEvent(false);
+            }
+            return false;
+        });
         LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(250));
         scrollParams.topMargin = dp(10);

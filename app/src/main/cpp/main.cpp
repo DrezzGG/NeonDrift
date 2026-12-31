@@ -38,7 +38,7 @@ namespace {
 constexpr float kPi = 3.14159265358979323846f;
 
 std::atomic<float> gThrottle{0.0f};
-std::atomic<float> gBrake{0.0f};
+std::atomic<float> gReverse{0.0f};
 std::atomic<float> gSteering{0.0f};
 std::atomic<float> gHandbrake{0.0f};
 std::atomic<int> gSelectedCarIndex{5};
@@ -102,15 +102,18 @@ struct VehicleState {
     float x = 0.0f;
     float z = 0.0f;
     float yaw = 0.0f;
-    float speed = 0.0f;
+    // Body yaw is independent from the world-space velocity vector.
+    float speed = 0.0f; // Signed longitudinal speed; negative means reverse.
+    float velocityX = 0.0f, velocityZ = 0.0f;
     float driftAngle = 0.0f;
+    float bodyRoll = 0.0f;
     float skidAmount = 0.0f;
     float steerAngle = 0.0f;
     std::array<float, 4> wheelSpin{};
 };
 
 constexpr std::size_t kParticleCount = 128;
-constexpr std::size_t kSkidMarkCount = 120;
+constexpr std::size_t kSkidMarkCount = 1024;
 
 struct GpuParticle {
     float positionLife[4] = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -118,9 +121,10 @@ struct GpuParticle {
 };
 
 struct SkidMark {
-    float x = 0.0f;
-    float z = 0.0f;
-    float yaw = 0.0f;
+    float startX = 0.0f;
+    float startZ = 0.0f;
+    float endX = 0.0f;
+    float endZ = 0.0f;
     float age = 99.0f;
 };
 
@@ -184,6 +188,11 @@ struct EngineState {
     float trackCenterX = 0.0f, trackBaseY = 0.0f, trackCenterZ = 0.0f;
     float arenaMinX = -84.0f, arenaMaxX = 84.0f;
     float arenaMinZ = -84.0f, arenaMaxZ = 84.0f;
+    std::array<float, 2> rearWheelLocalX{{-0.52f, 0.52f}};
+    std::array<float, 2> rearWheelLocalZ{{-0.72f, -0.72f}};
+    std::array<float, 2> previousRearWheelX{};
+    std::array<float, 2> previousRearWheelZ{};
+    std::array<bool, 2> rearWheelHistoryValid{};
     int selectedCarIndex = 5;
     VehicleState vehicle;
     // Spring rig; world Y is locked so the 2.5D pitch cannot be dragged.
@@ -276,6 +285,11 @@ void mat4RotationX(float angle, float output[16]) {
     const float c = std::cos(angle), s = std::sin(angle);
     output[5] = c; output[6] = s; output[9] = -s; output[10] = c;
 }
+void mat4RotationZ(float angle, float output[16]) {
+    mat4Identity(output);
+    const float c = std::cos(angle), s = std::sin(angle);
+    output[0] = c; output[1] = s; output[4] = -s; output[5] = c;
+}
 
 // Runtime tuning values: world-unit distances, radians for angles, seconds for time.
 namespace tuning {
@@ -342,6 +356,38 @@ bool calculateModelBoundsXZ(const ModelAsset& model,
         }
     }
     return found && maxX - minX > 4.0f && maxZ - minZ > 4.0f;
+}
+
+void cacheRearWheelOffsets(EngineState& engine) {
+    std::array<bool, 2> found{{false, false}};
+    for (const ModelPart& part : engine.playerCar.parts) {
+        if (!part.isWheel || part.isFrontWheel) continue;
+        const int side = part.isLeftWheel ? 0 : 1;
+        engine.rearWheelLocalX[static_cast<std::size_t>(side)] = part.nodeTransform[12];
+        engine.rearWheelLocalZ[static_cast<std::size_t>(side)] = part.nodeTransform[14];
+        found[static_cast<std::size_t>(side)] = true;
+    }
+    if (found[0] && !found[1]) {
+        engine.rearWheelLocalX[1] = -engine.rearWheelLocalX[0];
+        engine.rearWheelLocalZ[1] = engine.rearWheelLocalZ[0];
+    } else if (found[1] && !found[0]) {
+        engine.rearWheelLocalX[0] = -engine.rearWheelLocalX[1];
+        engine.rearWheelLocalZ[0] = engine.rearWheelLocalZ[1];
+    }
+    engine.rearWheelHistoryValid.fill(false);
+}
+
+void rearWheelWorldPositions(const EngineState& engine,
+                             float outX[2], float outZ[2]) {
+    const float c = std::cos(engine.vehicle.yaw);
+    const float s = std::sin(engine.vehicle.yaw);
+    for (int side = 0; side < 2; ++side) {
+        const std::size_t i = static_cast<std::size_t>(side);
+        outX[side] = engine.vehicle.x + c * engine.rearWheelLocalX[i] +
+                     s * engine.rearWheelLocalZ[i];
+        outZ[side] = engine.vehicle.z - s * engine.rearWheelLocalX[i] +
+                     c * engine.rearWheelLocalZ[i];
+    }
 }
 
 void mat4LookAt(const Vec3& eye, const Vec3& center,
@@ -678,23 +724,32 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
         layout(location=1) in vec4 aVelocitySize;
         uniform mat4 uViewProjection;
         out float vLife;
+        out float vSpark;
         void main() {
             gl_Position = uViewProjection * vec4(aPositionLife.xyz, 1.0);
-            gl_PointSize = clamp(aVelocitySize.w, 2.0, 18.0);
+            gl_PointSize = clamp(abs(aVelocitySize.w), 2.0, 24.0);
             vLife = clamp(aPositionLife.w, 0.0, 1.0);
+            vSpark = aVelocitySize.w < 0.0 ? 1.0 : 0.0;
         }
     )";
     static const char* particleFragment = R"(
         #version 300 es
         precision mediump float;
         in float vLife;
+        in float vSpark;
         out vec4 outColor;
         void main() {
             float radius = length(gl_PointCoord - vec2(0.5));
             float softDisc = 1.0 - smoothstep(0.08, 0.50, radius);
             float cloud = exp(-radius * radius * 15.0);
-            float alpha = softDisc * cloud * clamp(vLife * 1.7, 0.0, 1.0) * 0.32;
-            outColor = vec4(0.50, 0.53, 0.57, alpha);
+            float life = clamp(vLife * 1.7, 0.0, 1.0);
+            if (vSpark > 0.5) {
+                float streak = 1.0 - smoothstep(0.08, 0.46, radius);
+                outColor = vec4(1.0, 0.58, 0.20, streak * life * 0.82);
+            } else {
+                float alpha = softDisc * cloud * life * 0.36;
+                outColor = vec4(0.52, 0.55, 0.58, alpha);
+            }
         }
     )";
     const GLuint particleVs = compileShader(GL_VERTEX_SHADER, particleVertex);
@@ -892,7 +947,7 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
 
     glGenBuffers(1, &renderer.skidMarkBuffer);
     glBindBuffer(GL_ARRAY_BUFFER, renderer.skidMarkBuffer);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(MarkVertex) * 12 * kSkidMarkCount,
+    glBufferData(GL_ARRAY_BUFFER, sizeof(MarkVertex) * 6 * kSkidMarkCount,
                  nullptr, GL_DYNAMIC_DRAW);
 
     renderer.ready = renderer.program != 0 &&
@@ -1128,7 +1183,7 @@ void drawFrame(EglState& egl, RendererState& renderer,
     const float forwardX = std::sin(vehicle.yaw);
     const float forwardZ = std::cos(vehicle.yaw);
     const float speedRatio = std::min(1.0f,
-        vehicle.speed / kCarHandling[static_cast<std::size_t>(engine.selectedCarIndex)].maxSpeed);
+        std::abs(vehicle.speed) / kCarHandling[static_cast<std::size_t>(engine.selectedCarIndex)].maxSpeed);
     const Vec3 target{
         vehicle.x + forwardX * (tuning::kCameraLookAhead +
                                 tuning::kCameraSpeedLookAhead * speedRatio),
@@ -1208,46 +1263,39 @@ void drawFrame(EglState& egl, RendererState& renderer,
 
     std::vector<MarkVertex>& marks = engine.markVertices;
     marks.clear();
-    if(marks.capacity()<kSkidMarkCount*36+160)marks.reserve(kSkidMarkCount*36+160);
+    if(marks.capacity()<kSkidMarkCount*6+160)
+        marks.reserve(kSkidMarkCount*6+160);
     const float decalY = engine.trackMapLoaded ? 0.08f : -0.13f;
-    auto appendMarkQuad=[&marks,&vehicle,decalY](float x,float z,float yaw,float lateral,float alpha){
-        const float fx=std::sin(yaw),fz=std::cos(yaw),sx=std::cos(yaw),sz=-std::sin(yaw);
-        const float cx=x-fx*0.92f+sx*lateral,cz=z-fz*0.92f+sz*lateral;
-        const float halfLength=0.28f+std::min(0.55f,vehicle.speed*0.018f);
-        const float halfWidth=0.075f,soft=0.030f;
-        auto strip=[&](float s0,float s1,float a0,float a1){
-            const MarkVertex a{{cx-fx*halfLength+sx*s0,decalY,cz-fz*halfLength+sz*s0},a0};
-            const MarkVertex b{{cx-fx*halfLength+sx*s1,decalY,cz-fz*halfLength+sz*s1},a1};
-            const MarkVertex c{{cx+fx*halfLength+sx*s1,decalY,cz+fz*halfLength+sz*s1},a1};
-            const MarkVertex d{{cx+fx*halfLength+sx*s0,decalY,cz+fz*halfLength+sz*s0},a0};
-            marks.insert(marks.end(),{a,b,c,a,c,d});
-        };
-        strip(-halfWidth,-halfWidth+soft,0.0f,alpha);
-        strip(-halfWidth+soft,halfWidth-soft,alpha,alpha);
-        strip(halfWidth-soft,halfWidth,alpha,0.0f);
+    auto appendMarkSegment=[&marks,decalY](float x0,float z0,float x1,float z1,float alpha){
+        const float dx=x1-x0,dz=z1-z0;
+        const float length=std::sqrt(dx*dx+dz*dz);
+        if(length<0.002f)return;
+        const float nx=-dz/length*0.085f,nz=dx/length*0.085f;
+        const MarkVertex p0{{x0+nx,decalY,z0+nz},alpha};
+        const MarkVertex p1{{x0-nx,decalY,z0-nz},alpha};
+        const MarkVertex p2{{x1-nx,decalY,z1-nz},alpha};
+        const MarkVertex p3{{x1+nx,decalY,z1+nz},alpha};
+        marks.insert(marks.end(),{p0,p1,p2,p0,p2,p3});
     };
-    // Transparent tire decals are sorted back-to-front in camera space.
-    // Opaque vehicle geometry below relies on the depth buffer, not painter sorting.
     std::array<const SkidMark*, kSkidMarkCount> sortedMarks{};
     std::size_t activeMarkCount = 0;
     for (const SkidMark& mark : engine.skidMarks) {
         if (mark.age < 14.0f) sortedMarks[activeMarkCount++] = &mark;
     }
     auto cameraDistanceSq = [&eye](const SkidMark* mark) {
-        const float dx = mark->x - eye.x;
-        const float dz = mark->z - eye.z;
+        const float dx = (mark->startX + mark->endX) * 0.5f - eye.x;
+        const float dz = (mark->startZ + mark->endZ) * 0.5f - eye.z;
         return dx * dx + dz * dz + eye.y * eye.y;
     };
     std::sort(sortedMarks.begin(), sortedMarks.begin() +
               static_cast<std::ptrdiff_t>(activeMarkCount),
-              [&cameraDistanceSq](const SkidMark* a, const SkidMark* b) {
-                  return cameraDistanceSq(a) > cameraDistanceSq(b);
+              [&cameraDistanceSq](const SkidMark* left, const SkidMark* right) {
+                  return cameraDistanceSq(left) > cameraDistanceSq(right);
               });
     for (std::size_t i = 0; i < activeMarkCount; ++i) {
         const SkidMark& mark = *sortedMarks[i];
-        const float fade = (1.0f - mark.age / 14.0f) * 0.52f;
-        appendMarkQuad(mark.x, mark.z, mark.yaw, -0.38f, fade);
-        appendMarkQuad(mark.x, mark.z, mark.yaw, 0.38f, fade);
+        const float fade = (1.0f - mark.age / 14.0f) * 0.56f;
+        appendMarkSegment(mark.startX, mark.startZ, mark.endX, mark.endZ, fade);
     }
     // Dynamic soft shadow follows yaw/drift and subtly stretches as the car gains speed.
     const int shadowQuality = std::clamp(gShadowQuality.load(std::memory_order_relaxed), 0, 2);
@@ -1314,9 +1362,12 @@ void drawFrame(EglState& egl, RendererState& renderer,
     glUniform3f(renderer.tintLocation, 1.0f, 1.0f, 1.0f);
 
     glDisable(GL_BLEND);glDepthMask(GL_TRUE);glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);
-    float translation[16],rotation[16],carTransform[16];
+    float translation[16],rotation[16],roll[16],bodyRotation[16],carTransform[16];
     mat4Translation(vehicle.x,0.0f,vehicle.z,translation);
-    mat4RotationY(vehicle.yaw+vehicle.driftAngle,rotation);mat4Multiply(translation,rotation,carTransform);
+    mat4RotationY(vehicle.yaw,rotation);
+    mat4RotationZ(vehicle.bodyRoll,roll);
+    mat4Multiply(rotation,roll,bodyRotation);
+    mat4Multiply(translation,bodyRotation,carTransform);
     drawModelGeometry(car,renderer.vertexBuffer,renderer.indexBuffer,carTransform,vehicle,renderer);
 
     // ES 3.1/3.2 compute path updates smoke on-GPU; ES 3.0 uploads CPU fallback.
@@ -1397,7 +1448,9 @@ void updateCameraRig(EngineState& engine, float deltaSeconds) {
     const float damping = 2.0f * std::sqrt(tuning::kCameraSpringStrength) *
                           tuning::kCameraDampingRatio;
     const float steering = gSteering.load(std::memory_order_relaxed);
-    const float desiredRoll = -steering * speedRatio * tuning::kCameraRollMaxRadians;
+    const float desiredRoll = std::clamp(
+        (-steering * speedRatio - car.driftAngle * 0.65f) *
+        tuning::kCameraRollMaxRadians, -0.075f, 0.075f);
     const float desiredFov = tuning::kCameraBaseFov +
                              tuning::kCameraSpeedFov * speedRatio * speedRatio;
 
@@ -1427,31 +1480,241 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
     const float dt = std::max(0.0f, deltaSeconds);
     if (dt <= 0.0f) return;
 
-    const float throttle = std::max(0.0f, std::min(1.0f,
-        gThrottle.load(std::memory_order_relaxed)));
-    const float brake = std::max(0.0f, std::min(1.0f,
-        gBrake.load(std::memory_order_relaxed)));
-    const float steering = std::max(-1.0f, std::min(1.0f,
-        gSteering.load(std::memory_order_relaxed)));
-    const float handbrake = std::max(0.0f, std::min(1.0f,
-        gHandbrake.load(std::memory_order_relaxed)));
+    const float throttle = std::clamp(gThrottle.load(std::memory_order_relaxed), 0.0f, 1.0f);
+    const float reverseInput = std::clamp(gReverse.load(std::memory_order_relaxed), 0.0f, 1.0f);
+    const float steering = std::clamp(gSteering.load(std::memory_order_relaxed), -1.0f, 1.0f);
+    const float handbrake = std::clamp(gHandbrake.load(std::memory_order_relaxed), 0.0f, 1.0f);
 
     VehicleState& car = engine.vehicle;
     if (engine.respawning) {
         engine.respawnElapsed += dt;
-        const float t = std::clamp(
-            engine.respawnElapsed / tuning::kRespawnDuration, 0.0f, 1.0f);
+        const float t = std::clamp(engine.respawnElapsed / tuning::kRespawnDuration, 0.0f, 1.0f);
         const float smooth = t * t * (3.0f - 2.0f * t);
         car.x = engine.respawnStartX + (engine.lastSafeX - engine.respawnStartX) * smooth;
         car.z = engine.respawnStartZ + (engine.lastSafeZ - engine.respawnStartZ) * smooth;
-        car.speed = 0.0f;
+        car.speed = car.velocityX = car.velocityZ = 0.0f;
         car.driftAngle *= std::max(0.0f, 1.0f - dt * 4.0f);
+        car.bodyRoll *= std::max(0.0f, 1.0f - dt * 5.0f);
         car.skidAmount = 0.0f;
-        if (t >= 1.0f) {
-            engine.respawning = false;
-            engine.blockedSeconds = 0.0f;
-        }
+        engine.rearWheelHistoryValid.fill(false);
+        if (t >= 1.0f) { engine.respawning = false; engine.blockedSeconds = 0.0f; }
         engine.audio.setEngineSpeed(0.0f);
+        engine.audio.setSkidAmount(0.0f);
+        engine.audio.setMusicScene(AudioMusicScene::Menu);
+        return;
+    }
+
+    const CarHandling& h = kCarHandling[static_cast<std::size_t>(
+        std::clamp(engine.selectedCarIndex, 0, 24))];
+    const float oldForwardX = std::sin(car.yaw), oldForwardZ = std::cos(car.yaw);
+    const float oldRightX = std::cos(car.yaw), oldRightZ = -std::sin(car.yaw);
+    float longitudinal = car.velocityX * oldForwardX + car.velocityZ * oldForwardZ;
+    float lateral = car.velocityX * oldRightX + car.velocityZ * oldRightZ;
+    if (std::abs(car.velocityX) + std::abs(car.velocityZ) < 0.001f) {
+        longitudinal = car.speed; lateral = 0.0f;
+    }
+
+    // Reverse first slows forward motion, then accelerates backwards.
+    if (reverseInput > 0.001f) {
+        const float acceleration = longitudinal > 0.35f ? h.braking : h.acceleration * 0.58f;
+        if (longitudinal > 0.35f)
+            longitudinal = std::max(0.0f, longitudinal - acceleration * reverseInput * dt);
+        else
+            longitudinal -= acceleration * reverseInput * dt;
+        car.velocityX = oldForwardX * longitudinal + oldRightX * lateral;
+        car.velocityZ = oldForwardZ * longitudinal + oldRightZ * lateral;
+    } else if (throttle > 0.001f) {
+        car.velocityX += oldForwardX * throttle * h.acceleration * dt;
+        car.velocityZ += oldForwardZ * throttle * h.acceleration * dt;
+    }
+
+    float velocityMagnitude = std::sqrt(car.velocityX * car.velocityX +
+                                         car.velocityZ * car.velocityZ);
+    const float dragFactor = std::exp(-(0.16f + velocityMagnitude * 0.010f) * dt);
+    car.velocityX *= dragFactor; car.velocityZ *= dragFactor;
+    if (throttle < 0.01f && reverseInput < 0.01f) {
+        const float rollingFactor = std::exp(-1.20f * dt);
+        car.velocityX *= rollingFactor; car.velocityZ *= rollingFactor;
+    }
+
+    const float steeringAngle = steering * h.steering;
+    const float yawDirection = longitudinal < -0.05f ? -1.0f : 1.0f;
+    const float handbrakeBoost = handbrake > 0.5f ? 1.40f : 1.0f;
+    const float yawRate = yawDirection * (velocityMagnitude / (2.75f * h.mass)) *
+                          std::tan(steeringAngle) * handbrakeBoost;
+    car.yaw += yawRate * dt;
+
+    // Project world velocity into the new body frame. BRAKE reduces rear grip;
+    // counter-steer changes body yaw while the velocity vector keeps its inertia.
+    const float forwardX = std::sin(car.yaw), forwardZ = std::cos(car.yaw);
+    const float rightX = std::cos(car.yaw), rightZ = -std::sin(car.yaw);
+    const float bodySpeed = car.velocityX * forwardX + car.velocityZ * forwardZ;
+    float lateralSpeed = car.velocityX * rightX + car.velocityZ * rightZ;
+    const float lateralGrip = std::max(0.16f, h.grip * (handbrake > 0.5f ? 0.34f : 1.0f));
+    lateralSpeed *= std::exp(-lateralGrip * 2.8f * dt);
+    car.speed = std::clamp(bodySpeed, -h.maxSpeed * 0.42f, h.maxSpeed);
+    car.velocityX = forwardX * car.speed + rightX * lateralSpeed;
+    car.velocityZ = forwardZ * car.speed + rightZ * lateralSpeed;
+    const float velocityHeading = std::atan2(car.velocityX, car.velocityZ) -
+                                  (car.speed < -0.05f ? kPi : 0.0f);
+    car.driftAngle = std::remainder(velocityHeading - car.yaw, 2.0f * kPi);
+    const float speedFactor = std::clamp(velocityMagnitude / 8.0f, 0.0f, 1.0f);
+    car.steerAngle = steeringAngle * (0.32f + 0.50f * speedFactor);
+    const float targetBodyRoll = std::clamp(
+        -steering * speedFactor * 0.075f - car.driftAngle * 0.19f, -0.16f, 0.16f);
+    car.bodyRoll += (targetBodyRoll - car.bodyRoll) * std::min(1.0f, dt * 5.5f);
+    for (std::size_t wheel = 0; wheel < 4; ++wheel) {
+        const float side = (wheel == 0u || wheel == 2u) ? 1.0f : -1.0f;
+        car.wheelSpin[wheel] += std::max(0.0f, velocityMagnitude + yawRate * side * 0.48f) * dt / 0.34f;
+    }
+
+    const float moveX = car.velocityX * dt, moveZ = car.velocityZ * dt;
+    const float distance = std::sqrt(moveX * moveX + moveZ * moveZ);
+    const int subSteps = std::max(1, std::min(16, static_cast<int>(
+        std::ceil(distance / tuning::kCollisionStepDistance))));
+    const float stepX = moveX / static_cast<float>(subSteps);
+    const float stepZ = moveZ / static_cast<float>(subSteps);
+    const float radius = tuning::kVehicleCollisionRadius;
+    const float safeMinX = engine.arenaMinX + radius, safeMaxX = engine.arenaMaxX - radius;
+    const float safeMinZ = engine.arenaMinZ + radius, safeMaxZ = engine.arenaMaxZ - radius;
+    bool collided = false, boundaryCollision = false, trafficCollision = false;
+    float reflectedX = std::sin(car.yaw) * (car.speed < 0.0f ? -1.0f : 1.0f);
+    float reflectedZ = std::cos(car.yaw) * (car.speed < 0.0f ? -1.0f : 1.0f);
+
+    for (int step = 0; step < subSteps; ++step) {
+        float candidateX = car.x + stepX, candidateZ = car.z + stepZ;
+        if (candidateX > safeMaxX || candidateX < safeMinX) {
+            const bool hitPositiveX = candidateX > safeMaxX;
+            candidateX = std::clamp(candidateX, safeMinX, safeMaxX);
+            reflectedX = hitPositiveX ? -std::abs(reflectedX) : std::abs(reflectedX);
+            boundaryCollision = collided = true;
+        }
+        if (candidateZ > safeMaxZ || candidateZ < safeMinZ) {
+            const bool hitPositiveZ = candidateZ > safeMaxZ;
+            candidateZ = std::clamp(candidateZ, safeMinZ, safeMaxZ);
+            reflectedZ = hitPositiveZ ? -std::abs(reflectedZ) : std::abs(reflectedZ);
+            boundaryCollision = collided = true;
+        }
+        for (const VehicleState& other : engine.trafficVehicles) {
+            const float dx = candidateX - other.x, dz = candidateZ - other.z;
+            const float distanceSq = dx * dx + dz * dz;
+            const float minDistance = tuning::kVehicleCollisionRadius * 2.0f;
+            if (distanceSq < minDistance * minDistance) {
+                const float dist = std::sqrt(std::max(0.0f, distanceSq));
+                const float normalX = dist > 0.001f ? dx / dist : std::sin(car.yaw);
+                const float normalZ = dist > 0.001f ? dz / dist : std::cos(car.yaw);
+                candidateX = other.x + normalX * minDistance;
+                candidateZ = other.z + normalZ * minDistance;
+                trafficCollision = collided = true;
+            }
+        }
+        car.x = candidateX; car.z = candidateZ;
+        if (collided) break;
+    }
+    if (boundaryCollision) {
+        car.velocityX = reflectedX * velocityMagnitude * 0.30f;
+        car.velocityZ = reflectedZ * velocityMagnitude * 0.30f;
+        car.speed *= 0.30f; car.driftAngle *= 0.45f;
+        car.skidAmount = std::max(car.skidAmount, 0.42f);
+    } else if (trafficCollision) {
+        car.velocityX *= 0.35f; car.velocityZ *= 0.35f;
+        car.speed *= 0.35f; car.driftAngle *= 0.40f;
+        car.skidAmount = std::max(car.skidAmount, 0.48f);
+    }
+
+    if (!collided && car.x > safeMinX + 2.0f && car.x < safeMaxX - 2.0f &&
+        car.z > safeMinZ + 2.0f && car.z < safeMaxZ - 2.0f) {
+        engine.lastSafeX = car.x; engine.lastSafeZ = car.z;
+    }
+    if (trafficCollision && throttle >= tuning::kStuckThrottleThreshold &&
+        std::abs(car.speed) <= tuning::kStuckSpeedThreshold) engine.blockedSeconds += dt;
+    else if (!trafficCollision) engine.blockedSeconds = 0.0f;
+    if (engine.blockedSeconds >= tuning::kStuckCollisionSeconds) {
+        engine.respawning = true; engine.respawnElapsed = 0.0f;
+        engine.respawnStartX = car.x; engine.respawnStartZ = car.z;
+        car.speed = car.velocityX = car.velocityZ = 0.0f;
+        car.driftAngle = 0.0f; engine.rearWheelHistoryValid.fill(false);
+        LOGI("Anti-stuck recovery: easing vehicle to last safe lane point");
+        return;
+    }
+
+    const float driftRatio = std::clamp(std::abs(car.driftAngle) / 0.62f, 0.0f, 1.0f);
+    const float lateralRatio = std::clamp(std::abs(lateralSpeed) / 7.5f, 0.0f, 1.0f);
+    car.skidAmount = std::clamp(std::max(driftRatio, lateralRatio) * speedFactor *
+        (0.52f + handbrake * 0.48f), 0.0f, 1.0f);
+
+    const bool makingMarks = std::abs(car.speed) > 4.0f && car.skidAmount > 0.18f &&
+        (handbrake > 0.18f || std::abs(car.driftAngle) > 0.13f);
+    float wheelX[2]{}, wheelZ[2]{};
+    rearWheelWorldPositions(engine, wheelX, wheelZ);
+    if (makingMarks) {
+        for (int side = 0; side < 2; ++side) {
+            const std::size_t i = static_cast<std::size_t>(side);
+            if (engine.rearWheelHistoryValid[i]) {
+                const float dx = wheelX[side] - engine.previousRearWheelX[i];
+                const float dz = wheelZ[side] - engine.previousRearWheelZ[i];
+                if (dx * dx + dz * dz > 0.000004f) {
+                    SkidMark& mark = engine.skidMarks[engine.nextSkidMark];
+                    mark.startX = engine.previousRearWheelX[i];
+                    mark.startZ = engine.previousRearWheelZ[i];
+                    mark.endX = wheelX[side]; mark.endZ = wheelZ[side]; mark.age = 0.0f;
+                    engine.nextSkidMark = (engine.nextSkidMark + 1) % engine.skidMarks.size();
+                }
+            }
+            engine.previousRearWheelX[i] = wheelX[side];
+            engine.previousRearWheelZ[i] = wheelZ[side];
+            engine.rearWheelHistoryValid[i] = true;
+        }
+    } else {
+        engine.rearWheelHistoryValid.fill(false);
+    }
+    for (SkidMark& mark : engine.skidMarks) if (mark.age < 30.0f) mark.age += dt;
+
+    auto emitParticle = [&engine](float x, float y, float z,
+                                  float vx, float vy, float vz,
+                                  float life, float size, bool spark) {
+        const std::size_t index = engine.nextParticle;
+        GpuParticle& particle = engine.particles[index];
+        particle.positionLife[0] = x; particle.positionLife[1] = y;
+        particle.positionLife[2] = z; particle.positionLife[3] = life;
+        particle.velocitySize[0] = vx; particle.velocitySize[1] = vy;
+        particle.velocitySize[2] = vz; particle.velocitySize[3] = spark ? -size : size;
+        engine.particleDirty[index] = true;
+        engine.nextParticle = (index + 1) % kParticleCount;
+    };
+    engine.particleEmitTimer += dt;
+    if (makingMarks && engine.particleEmitTimer >= 0.032f) {
+        engine.particleEmitTimer = 0.0f;
+        for (int side = 0; side < 2; ++side) {
+            const float kick = (side == 0 ? -1.0f : 1.0f) * (0.16f + driftRatio * 0.28f);
+            emitParticle(wheelX[side], 0.22f, wheelZ[side],
+                -car.velocityX * 0.035f + std::cos(car.yaw) * kick,
+                0.36f + driftRatio * 0.20f,
+                -car.velocityZ * 0.035f - std::sin(car.yaw) * kick,
+                1.10f, 10.0f + static_cast<float>(engine.nextParticle % 6), false);
+        }
+    }
+    if ((boundaryCollision || trafficCollision) && velocityMagnitude > 2.0f) {
+        for (int i = 0; i < 4; ++i) {
+            const float side = (i & 1) == 0 ? -1.0f : 1.0f;
+            emitParticle(car.x, 0.28f, car.z, side * (0.8f + i * 0.22f),
+                1.0f + (i % 3) * 0.35f, (i < 2 ? -1.0f : 1.0f) * 0.9f,
+                0.34f, 7.0f + i, true);
+        }
+    }
+
+    if (!engine.renderer.computeParticles) {
+        for (GpuParticle& particle : engine.particles) {
+            if (particle.positionLife[3] <= 0.0f) continue;
+            particle.positionLife[0] += particle.velocitySize[0] * dt;
+            particle.positionLife[1] += particle.velocitySize[1] * dt;
+            particle.positionLife[2] += particle.velocitySize[2] * dt;
+            particle.velocitySize[1] += 0.28f * dt;
+            particle.positionLife[3] -= dt;
+        }
+    }
+
+    engine.audio.setEngineSpeed(0.0f);
         engine.audio.setSkidAmount(0.0f);
         engine.audio.setMusicScene(AudioMusicScene::Menu);
         return;
@@ -1625,7 +1888,7 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
         }
     }
 
-    engine.audio.setEngineSpeed(car.speed / 30.0f);
+    engine.audio.setEngineSpeed(std::abs(car.speed) / 30.0f);
     engine.audio.setSkidAmount(car.skidAmount);
     engine.audio.setMusicScene(
         car.skidAmount > 0.16f && car.speed > 6.0f
@@ -1770,7 +2033,7 @@ void handleAppCommand(android_app* app, std::int32_t command) {
         case APP_CMD_PAUSE:
             engine->paused = true;
             gThrottle.store(0.0f);
-            gBrake.store(0.0f);
+            gReverse.store(0.0f);
             gSteering.store(0.0f);
             gHandbrake.store(0.0f);
             engine->audio.setPaused(true);
@@ -1806,6 +2069,7 @@ extern "C" void android_main(android_app* app) {
     const bool modelLoaded =
         loadGlbModel(assets, initialCarPath.c_str(), engine.playerCar);
     if (!modelLoaded) makeFallbackVehicle(engine.playerCar);
+    cacheRearWheelOffsets(engine);
     writeStartupStage(modelLoaded
         ? "native: selected vehicle loaded"
         : "native: selected vehicle fallback loaded");
@@ -1965,6 +2229,7 @@ extern "C" void android_main(android_app* app) {
             if (loadGlbModel(assets, requestedPath.c_str(), newCar)) {
                 engine.playerCar = std::move(newCar);
                 engine.selectedCarIndex = requestedCar;
+                cacheRearWheelOffsets(engine);
                 engine.vehicle.speed = 0.0f;
                 engine.vehicle.driftAngle = 0.0f;
                 for (GpuParticle& particle : engine.particles) {
@@ -2046,11 +2311,11 @@ extern "C" void android_main(android_app* app) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_drezz_neondrift_MainActivity_nativeSetControls(
-    JNIEnv*, jclass, jfloat throttle, jfloat brake,
+    JNIEnv*, jclass, jfloat throttle, jfloat reverse,
     jfloat steering, jfloat handbrake) {
     gThrottle.store(std::max(0.0f, std::min(1.0f, throttle)),
                     std::memory_order_relaxed);
-    gBrake.store(std::max(0.0f, std::min(1.0f, brake)),
+    gReverse.store(std::max(0.0f, std::min(1.0f, reverse)),
                  std::memory_order_relaxed);
     gSteering.store(std::max(-1.0f, std::min(1.0f, steering)),
                     std::memory_order_relaxed);
@@ -2069,7 +2334,7 @@ Java_com_drezz_neondrift_MainActivity_nativeSelectCar(
 extern "C" JNIEXPORT void JNICALL
 Java_com_drezz_neondrift_MainActivity_nativeSetPaused(JNIEnv*,jclass,jboolean paused){
     gUserPaused.store(paused==JNI_TRUE,std::memory_order_relaxed);
-    if(paused==JNI_TRUE){gThrottle.store(0.0f);gBrake.store(0.0f);gSteering.store(0.0f);gHandbrake.store(0.0f);}
+    if(paused==JNI_TRUE){gThrottle.store(0.0f);gReverse.store(0.0f);gSteering.store(0.0f);gHandbrake.store(0.0f);}
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_drezz_neondrift_MainActivity_nativeSetAudioVolumes(JNIEnv*,jclass,jfloat music,jfloat game){
