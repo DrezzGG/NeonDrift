@@ -246,6 +246,18 @@ extern "C" void android_main(android_app* app) {
     engine.audio.setSfxVolume(0.88f);
     engine.audio.setMusicScene(AudioMusicScene::Menu);
 
+    bool sfxBankAvailable = false;
+    if (!audioMap.unassignedSfx.empty() && assets != nullptr) {
+        AAsset* sfxBank = AAssetManager_open(
+            assets, audioMap.unassignedSfx.c_str(), AASSET_MODE_STREAMING);
+        if (sfxBank != nullptr) {
+            sfxBankAvailable = true;
+            LOGI("Licensed SuperTuxKart SFX source bank is packaged (%lld bytes); kept whole and not auto-played",
+                 static_cast<long long>(AAsset_getLength(sfxBank)));
+            AAsset_close(sfxBank);
+        }
+    }
+
     // Vehicle physics and race-state transitions will drive these values from
     // the gameplay layer. AudioEngine exposes the scene and race-cue hooks.
     engine.audio.setEngineSpeed(0.0f);
@@ -253,7 +265,7 @@ extern "C" void android_main(android_app* app) {
     engine.audio.setPaused(true);
     const bool audioOutputStarted = engine.audio.start();
 
-    LOGI("Asset startup: model=%s, vertices=%zu, parts=%zu, engine_layers=%d/6, skid=%s, menu_music=%s, drift_music=%s, race_cues=%d/4, oboe=%s",
+    LOGI("Asset startup: model=%s, vertices=%zu, parts=%zu, engine_layers=%d/6, skid=%s, menu_music=%s, drift_music=%s, race_cues=%d/6, sfx_bank=%s, oboe=%s",
          modelLoaded ? "GLB" : "primitive fallback",
          engine.playerCar.vertices.size(),
          engine.playerCar.parts.size(),
@@ -262,6 +274,7 @@ extern "C" void android_main(android_app* app) {
          menuMusicStarted ? "streaming" : "silent fallback",
          driftMusicStarted ? "streaming" : "silent fallback",
          raceCuesStarted,
+         sfxBankAvailable ? "available" : "missing",
          audioOutputStarted ? "started" : "silent fallback");
 
     while (app->destroyRequested == 0) {

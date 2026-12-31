@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "runtime_base": "audio/",
   "engine_blend": "linear_crossfade_in_array_order",
   "normalized_vehicle_speed": {
@@ -16,6 +16,12 @@
     { "file": "engine/loop_4.wav", "role": "very_high_rpm" },
     { "file": "engine/loop_5.wav", "role": "maximum_rpm" }
   ],
+  "tire_skid_loop": "sfx/tires_squal_loop.wav",
+  "unassigned_audio": {
+    "file": "sfxbank/sfx_kart_game.mp3",
+    "autoplay": false,
+    "reason": "Licensed SuperTuxKart sound-effects source bank. Keep whole and assign individual effects to events only after identifying the relevant clip boundaries."
+  },
   "menu_music": "music/racing_game_menu_bpm165.mp3",
   "drift_music": "music/darkness_road_climax_remake_bpm180.mp3",
   "race_start": "race_events/start.mp3",
@@ -28,8 +34,5 @@
   "formats": ["wav", "mp3", "ogg"],
   "mp3_music_mode": "background_decode_to_bounded_ring",
   "missing_asset_behavior": "log_warning_and_continue_silent",
-  "unverified_channels": {
-    "tire_skid_loop": "disabled_until_license_verified",
-    "unassigned_audio": "disabled_until_license_verified"
-  }
+  "unmapped_sfx_behavior": "keep_packaged_but_do_not_autoplay"
 }

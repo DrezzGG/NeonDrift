@@ -1,26 +1,39 @@
 # NeonDrift — asset and third-party credits
 
-This file records the source and license information currently known. Assets with unverified origin or redistribution terms are excluded from release APK builds until verified.
+This file records the source, license, and processing history for third-party assets included in the project.
 
 ## Game assets
 
 | Asset | Source | License | Notes |
 |---|---|---|---|
-| app/src/main/assets/models/player_car.glb | Kenney, Car Kit 3.1, Models/GLB format/hatchback-sports.glb | CC0 1.0 Universal | The supplied ZIP's License.txt states CC0 1.0. Credit to Kenney / www.kenney.nl is appreciated but not required. |
-| loop_0.wav through loop_5.wav | domasx2, [Racing Car Engine Sound Loops](https://opengameart.org/content/racing-car-engine-sound-loops) | CC0 | Six engine RPM layers. Source and author are recorded for provenance. |
-| racing_game_menu_bpm165.mp3 | MintoDog, OpenGameArt.org | CC0 | Menu background music; streamed from MP3 at runtime. Original file is kept at repository root and staged to audio/music. |
-| darkness_road_climax_remake_bpm180.mp3 | MintoDog, OpenGameArt.org | CC0 | Drift/gameplay background music; streamed from MP3 at runtime. Original file is kept at repository root and staged to audio/music. |
-| mp3_racing_game_finish_jingle.zip | MintoDog, OpenGameArt.org | CC0 | Contains Course Intro, Start Grid, Final Lap, and Race Finish Bad/Good/Best jingles. Staging maps these exact named files to separate streamed race cues. No countdown-named MP3 is present, so countdown remains silent. |
-| tires_squal_loop.wav | Source being checked by project owner | **UNVERIFIED** | Not staged into Android assets or included in APKs. Runtime channel stays silent until the source and redistribution license are confirmed. |
-| sfx kart game.mp3 | Source being checked by project owner | **UNVERIFIED** | Not staged into Android assets or included in APKs. Audible contents and redistribution license are not verified. |
+| `app/src/main/assets/models/player_car.glb` | Kenney, Car Kit 3.1, `Models/GLB format/hatchback-sports.glb` | CC0 1.0 Universal | Selected hatchback-sports model. The source GLB is stored losslessly as `player_car.glb.xz` in Git and decompressed to the runtime path during staging. Geometry and model data are unchanged. |
+| `loop_0.wav` through `loop_5.wav` | domasx2, [Racing Car Engine Sound Loops](https://opengameart.org/content/racing-car-engine-sound-loops) | CC0 | Six engine RPM layers. Source files are copied without trimming or re-encoding. |
+| `racing_game_menu_bpm165.mp3` | MintoDog, OpenGameArt.org | CC0 | Menu background music, streamed from MP3 at runtime. Copied unchanged. |
+| `darkness_road_climax_remake_bpm180.mp3` | MintoDog, OpenGameArt.org | CC0 | Drift/gameplay background music, streamed from MP3 at runtime. Copied unchanged. |
+| `mp3_racing_game_finish_jingle.zip` | MintoDog, OpenGameArt.org | CC0 | Contains Course Intro, Start Grid, Final Lap, and Race Finish Bad/Good/Best. The build extracts selected MP3 members byte-for-byte. There is no countdown-named MP3 in the archive. |
+| `tires_squal_loop.wav` — “Car tire squeal skid loop” | audible-edge (Tom Haigh), [OpenGameArt asset page](https://opengameart.org/content/car-tire-squeal-skid-loop) | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) | Tire skid/squeal loop. Attribution: “Car tire squeal skid loop” by audible-edge (Tom Haigh), licensed under CC BY 3.0. Original WAV is used unchanged: no edits, cuts, or format conversion. |
+| `sfx kart game.mp3` — SuperTuxKart sound effects | Scribe, [OpenGameArt asset page](https://opengameart.org/content/supertuxkart-sound-effects) | CC0 | Packaged as an SFX source bank at `audio/sfxbank/sfx_kart_game.mp3`. The original MP3 is kept whole and unchanged; it is not played as one long one-shot because it contains a collection of effects rather than one mapped gameplay event. |
 
-### Audio release policy
+### Required audible-edge attribution
 
-- The six engine loops by domasx2 and the MintoDog music/jingle assets above are recorded as CC0 based on the project owner's source information.
-- `tires_squal_loop.wav` and `sfx kart game.mp3` remain **UNVERIFIED** and must not be included in APKs until their sources and redistribution permissions are confirmed.
-- Menu/drift music is decoded incrementally on a background worker into a bounded PCM ring buffer. The complete decoded tracks are never stored in memory.
-- Music and SFX have separate runtime volume controls. The race-event API exposes start, countdown, final-lap, and finish cues to the gameplay state machine.
-- The staging script removes stale copies of unverified audio before packaging.
+“Car tire squeal skid loop” by audible-edge (Tom Haigh), from OpenGameArt.org:
+https://opengameart.org/content/car-tire-squeal-skid-loop
+
+Licensed under Creative Commons Attribution 3.0 (CC BY 3.0):
+https://creativecommons.org/licenses/by/3.0/
+
+The audio file is used without modification.
+
+### Audio processing / modification log
+
+| Asset | Processing performed | Changes to the source |
+|---|---|---|
+| `tires_squal_loop.wav` | Copied into Android assets and decoded at runtime as a WAV loop | None. Not trimmed, edited, or converted. |
+| `sfx kart game.mp3` | Copied into Android assets as an SFX source bank | None. Not trimmed, edited, or converted. |
+| Menu and drift MP3s | Copied and streamed by the incremental MP3 decoder | None. No re-encoding or whole-track PCM predecode. |
+| Race jingle ZIP members | Selected named tracks extracted by the staging script | Extracted byte-for-byte; no trimming or re-encoding. |
+| Engine WAV loops | Copied into the engine-layer asset directory | None. |
+| Kenney GLB | Compressed with XZ for Git storage; decompressed during build | Lossless container compression only. The decompressed GLB bytes are identical to the source file. |
 
 ## Third-party code and runtime dependencies
 
@@ -36,11 +49,10 @@ This file records the source and license information currently known. Assets wit
 
 ## Asset staging
 
-- `scripts/stage_assets.sh` copies verified CC0 engine loops and music into Android assets.
-- The MintoDog ZIP is scanned for its actual named tracks: Course Intro, Start Grid, Final Lap, and Race Finish Bad/Good/Best. These are staged under canonical cue names in `audio/race_events/`.
-- No countdown-named MP3 exists in the archive, so `race_countdown` is intentionally an empty path and uses silent fallback.
-- Unverified tire and kart SFX files are explicitly removed from Android asset output.
-- If a race-event name cannot be matched, that cue stays silent; the rest of the build continues.
-- If the Kenney model is absent or invalid, the C++ loader creates a primitive fallback vehicle.
+- The checked-in Android asset tree contains the six CC0 engine loops, the two MintoDog music tracks, the audible-edge tire loop, and the Scribe SuperTuxKart SFX MP3 bank.
+- `scripts/stage_assets.sh` extracts the named MintoDog race-event jingles from the checked-in ZIP.
+- The countdown cue remains silent because the archive does not contain a countdown-named MP3; no unrelated track is substituted.
+- `player_car.glb.xz` is decompressed to `app/src/main/assets/models/player_car.glb` before the Android build. This does not require a manual upload or extraction step.
+- If a required asset is absent or invalid, its channel remains silent or the primitive vehicle fallback is used; missing optional assets do not fail the build.
 
 Keep this file with the project when redistributing it.

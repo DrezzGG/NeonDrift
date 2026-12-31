@@ -44,9 +44,8 @@ struct AudioAssetMap {
         "audio/engine/loop_4.wav",
         "audio/engine/loop_5.wav"
     };
-    // Unverified audio assets stay disabled until their redistribution licenses are confirmed.
-    std::string tireSkidLoop;
-    std::string unassignedSfx;
+    std::string tireSkidLoop = "audio/sfx/tires_squal_loop.wav";
+    std::string unassignedSfx = "audio/sfxbank/sfx_kart_game.mp3";
     std::string menuMusic = "audio/music/racing_game_menu_bpm165.mp3";
     std::string driftMusic = "audio/music/darkness_road_climax_remake_bpm180.mp3";
     std::array<std::string, 7> raceEvents = {
