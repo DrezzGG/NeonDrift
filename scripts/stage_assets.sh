@@ -157,7 +157,34 @@ else
     : > "$CONTROLS_MANIFEST"
 fi
 
-# Extract the actual named race cues without editing their audio data.
+
+# Stage a deliberately small selection from the four nested Kenney City Kit packs.
+# The outer assetpack.zip is an archive of archives; keep the source archive out of the APK.
+ASSET_PACK="$ROOT/assetpack.zip"
+CITY_DIR="$ANDROID_ASSETS/citykit"
+CITY_MANIFEST="$ANDROID_ASSETS/citykit_manifest.txt"
+: > "$CITY_MANIFEST"
+if [[ -f "$ASSET_PACK" ]]; then
+    unzip -tq "$ASSET_PACK"
+    CITY_TMP="$(mktemp -d)"
+    trap 'rm -rf "$CITY_TMP"' EXIT
+
+    stage_citykit_pack() {
+        local nested_zip="$1"
+        local pack_name="$2"
+        shift 2
+        local nested_path="$CITY_TMP/$nested_zip"
+        local entries texture_entry license_entry model_name model_entry destination
+        local pack_dir="$CITY_DIR/$pack_name"
+
+        unzip -p "$ASSET_PACK" "$nested_zip" > "$nested_path"
+        if [[ ! -s "$nested_path" ]]; then
+            echo "::error::Could not extract nested City Kit archive: $nested_zip"
+            exit 1
+        fi
+        unzip -tq "$nested_path"
+        entries="$(unzip -Z1 "$nested_path")"
+        texture_entry="$(printf '%s\n' "$entries" | grep -iE '^Models/GLB format/Textures/colormap\.png
 RACE_ZIP="$ROOT/mp3_racing_game_finish_jingle.zip"
 RACE_MANIFEST="$AUDIO_DIR/race_events/manifest.txt"
 : > "$RACE_MANIFEST"
@@ -211,48 +238,73 @@ else
     printf 'Race event archive missing; all cues silent.\n' > "$RACE_MANIFEST"
 fi
 
-
-# Stage a deliberate selection from the four nested Kenney City Kit packs.
-# Each pack keeps its original GLB files, shared GLB colormap, and license notice.
-ASSET_PACK="$ROOT/assetpack.zip"
-CITY_DIR="$ANDROID_ASSETS/citykit"
-CITY_MANIFEST="$ANDROID_ASSETS/citykit_manifest.txt"
-CITY_INVENTORY="$ANDROID_ASSETS/map_pack_inventory.txt"
-: > "$CITY_MANIFEST"
-: > "$CITY_INVENTORY"
-if [[ -s "$ASSET_PACK" ]]; then
-    unzip -tq "$ASSET_PACK"
-    CITY_TMP="$(mktemp -d)"
-    trap 'rm -rf "$CITY_TMP"' EXIT
-
-    stage_citykit_pack() {
-        local nested_zip="$1"
-        local pack_name="$2"
-        shift 2
-        local nested_path="$CITY_TMP/$nested_zip"
-        local entries texture_entry license_entry model_name model_entry destination
-        local pack_dir="$CITY_DIR/$pack_name"
-
-        unzip -p "$ASSET_PACK" "$nested_zip" > "$nested_path"
-        if [[ ! -s "$nested_path" ]]; then
-            echo "::error::Could not extract nested City Kit archive: $nested_zip"
-            return 1
-        fi
-        unzip -tq "$nested_path"
-        entries="$(unzip -Z1 "$nested_path")"
-        texture_entry="$(printf '%s\n' "$entries" | grep -iFx "Models/GLB format/Textures/colormap.png" | head -n 1 || true)"
+echo "Asset staging complete."
+ | head -n 1 || true)"
         if [[ -z "$texture_entry" ]]; then
             echo "::error::Missing GLB colormap in $nested_zip"
-            return 1
+            exit 1
         fi
 
         mkdir -p "$pack_dir/Textures" "$CITY_DIR/licenses"
         unzip -p "$nested_path" "$texture_entry" > "$pack_dir/Textures/colormap.png"
         [[ "$(od -An -t x1 -N8 "$pack_dir/Textures/colormap.png" | tr -d ' \n')" == "89504e470d0a1a0a" ]]
         printf '%s/Textures/colormap.png\n' "$pack_name" >> "$CITY_MANIFEST"
-        printf '[%s]\n' "$nested_zip" >> "$CITY_INVENTORY"
 
         license_entry="$(printf '%s\n' "$entries" | grep -iE '(^|/)License\.txt
+RACE_ZIP="$ROOT/mp3_racing_game_finish_jingle.zip"
+RACE_MANIFEST="$AUDIO_DIR/race_events/manifest.txt"
+: > "$RACE_MANIFEST"
+if [[ -f "$RACE_ZIP" ]]; then
+    ZIP_ENTRIES="$(unzip -Z1 "$RACE_ZIP")"
+    declare -a USED_ENTRIES=()
+    choose_entry() {
+        local pattern="$1"
+        local entry base lower used
+        while IFS= read -r entry; do
+            [[ "${entry,,}" == *.mp3 ]] || continue
+            [[ "$entry" != /* && "/$entry/" != *"/../"* ]] || continue
+            base="${entry##*/}"
+            lower="${base,,}"
+            used=0
+            for item in "${USED_ENTRIES[@]}"; do
+                [[ "$item" == "$entry" ]] && used=1
+            done
+            [[ "$used" -eq 0 ]] || continue
+            if [[ "$lower" =~ $pattern ]]; then
+                printf '%s' "$entry"
+                return 0
+            fi
+        done <<< "$ZIP_ENTRIES"
+        return 1
+    }
+    stage_race_cue() {
+        local cue="$1"
+        local pattern="$2"
+        local destination="$AUDIO_DIR/race_events/$cue.mp3"
+        local selected
+        selected="$(choose_entry "$pattern" || true)"
+        if [[ -n "$selected" ]]; then
+            unzip -p "$RACE_ZIP" "$selected" > "$destination"
+            USED_ENTRIES+=("$selected")
+            printf '%s <- %s\n' "$cue" "$selected" | tee -a "$RACE_MANIFEST"
+        else
+            rm -f "$destination"
+            printf '%s <- NOT FOUND (silent fallback)\n' "$cue" | tee -a "$RACE_MANIFEST"
+        fi
+    }
+    stage_race_cue "course_intro" "course.intro"
+    stage_race_cue "start" "start.grid"
+    stage_race_cue "countdown" "countdown"
+    stage_race_cue "final_lap" "final.lap"
+    stage_race_cue "finish" "race.finish.best"
+    stage_race_cue "finish_good" "race.finish.good"
+    stage_race_cue "finish_bad" "race.finish.bad"
+else
+    echo "::warning::Race jingle ZIP not found; race-event cues stay silent"
+    printf 'Race event archive missing; all cues silent.\n' > "$RACE_MANIFEST"
+fi
+
+echo "Asset staging complete."
  | head -n 1 || true)"
         if [[ -n "$license_entry" ]]; then
             unzip -p "$nested_path" "$license_entry" > "$CITY_DIR/licenses/$pack_name-License.txt"
@@ -263,13 +315,12 @@ if [[ -s "$ASSET_PACK" ]]; then
             model_entry="$(printf '%s\n' "$entries" | grep -iFx "Models/GLB format/$model_name" | head -n 1 || true)"
             if [[ -z "$model_entry" ]]; then
                 echo "::error::City Kit model missing from $nested_zip: $model_name"
-                return 1
+                exit 1
             fi
             destination="$pack_dir/$model_name"
             unzip -p "$nested_path" "$model_entry" > "$destination"
             [[ "$(od -An -t x1 -N4 "$destination" | tr -d ' \n')" == "676c5446" ]]
             printf '%s/%s\n' "$pack_name" "$model_name" >> "$CITY_MANIFEST"
-            printf 'GLB %s/%s\n' "$pack_name" "$model_name" >> "$CITY_INVENTORY"
             echo "Staged City Kit asset: $pack_name/$model_name"
         done
     }
@@ -287,10 +338,121 @@ if [[ -s "$ASSET_PACK" ]]; then
 
     sort -o "$CITY_MANIFEST" "$CITY_MANIFEST"
     echo "Staged $(grep -c '\.glb
- "$CITY_MANIFEST") City Kit GLBs across four packs."
+RACE_ZIP="$ROOT/mp3_racing_game_finish_jingle.zip"
+RACE_MANIFEST="$AUDIO_DIR/race_events/manifest.txt"
+: > "$RACE_MANIFEST"
+if [[ -f "$RACE_ZIP" ]]; then
+    ZIP_ENTRIES="$(unzip -Z1 "$RACE_ZIP")"
+    declare -a USED_ENTRIES=()
+    choose_entry() {
+        local pattern="$1"
+        local entry base lower used
+        while IFS= read -r entry; do
+            [[ "${entry,,}" == *.mp3 ]] || continue
+            [[ "$entry" != /* && "/$entry/" != *"/../"* ]] || continue
+            base="${entry##*/}"
+            lower="${base,,}"
+            used=0
+            for item in "${USED_ENTRIES[@]}"; do
+                [[ "$item" == "$entry" ]] && used=1
+            done
+            [[ "$used" -eq 0 ]] || continue
+            if [[ "$lower" =~ $pattern ]]; then
+                printf '%s' "$entry"
+                return 0
+            fi
+        done <<< "$ZIP_ENTRIES"
+        return 1
+    }
+    stage_race_cue() {
+        local cue="$1"
+        local pattern="$2"
+        local destination="$AUDIO_DIR/race_events/$cue.mp3"
+        local selected
+        selected="$(choose_entry "$pattern" || true)"
+        if [[ -n "$selected" ]]; then
+            unzip -p "$RACE_ZIP" "$selected" > "$destination"
+            USED_ENTRIES+=("$selected")
+            printf '%s <- %s\n' "$cue" "$selected" | tee -a "$RACE_MANIFEST"
+        else
+            rm -f "$destination"
+            printf '%s <- NOT FOUND (silent fallback)\n' "$cue" | tee -a "$RACE_MANIFEST"
+        fi
+    }
+    stage_race_cue "course_intro" "course.intro"
+    stage_race_cue "start" "start.grid"
+    stage_race_cue "countdown" "countdown"
+    stage_race_cue "final_lap" "final.lap"
+    stage_race_cue "finish" "race.finish.best"
+    stage_race_cue "finish_good" "race.finish.good"
+    stage_race_cue "finish_bad" "race.finish.bad"
 else
-    echo "::warning::assetpack.zip is missing; City Kit maps will use their procedural fallback geometry."
-    printf "assetpack.zip missing\n" > "$CITY_INVENTORY"
+    echo "::warning::Race jingle ZIP not found; race-event cues stay silent"
+    printf 'Race event archive missing; all cues silent.\n' > "$RACE_MANIFEST"
+fi
+
+echo "Asset staging complete."
+ "$CITY_MANIFEST") City Kit GLBs across four packs."
+    echo "--- City Kit license notes ---"
+    for license in "$CITY_DIR"/licenses/*-License.txt; do
+        [[ -f "$license" ]] && { echo "[$license]"; sed -n '1,24p' "$license"; }
+    done
+else
+    echo "::warning::assetpack.zip is missing; City Kit maps will use procedural fallback geometry."
+fi
+
+# Extract the actual named race cues without editing their audio data.
+RACE_ZIP="$ROOT/mp3_racing_game_finish_jingle.zip"
+RACE_MANIFEST="$AUDIO_DIR/race_events/manifest.txt"
+: > "$RACE_MANIFEST"
+if [[ -f "$RACE_ZIP" ]]; then
+    ZIP_ENTRIES="$(unzip -Z1 "$RACE_ZIP")"
+    declare -a USED_ENTRIES=()
+    choose_entry() {
+        local pattern="$1"
+        local entry base lower used
+        while IFS= read -r entry; do
+            [[ "${entry,,}" == *.mp3 ]] || continue
+            [[ "$entry" != /* && "/$entry/" != *"/../"* ]] || continue
+            base="${entry##*/}"
+            lower="${base,,}"
+            used=0
+            for item in "${USED_ENTRIES[@]}"; do
+                [[ "$item" == "$entry" ]] && used=1
+            done
+            [[ "$used" -eq 0 ]] || continue
+            if [[ "$lower" =~ $pattern ]]; then
+                printf '%s' "$entry"
+                return 0
+            fi
+        done <<< "$ZIP_ENTRIES"
+        return 1
+    }
+    stage_race_cue() {
+        local cue="$1"
+        local pattern="$2"
+        local destination="$AUDIO_DIR/race_events/$cue.mp3"
+        local selected
+        selected="$(choose_entry "$pattern" || true)"
+        if [[ -n "$selected" ]]; then
+            unzip -p "$RACE_ZIP" "$selected" > "$destination"
+            USED_ENTRIES+=("$selected")
+            printf '%s <- %s\n' "$cue" "$selected" | tee -a "$RACE_MANIFEST"
+        else
+            rm -f "$destination"
+            printf '%s <- NOT FOUND (silent fallback)\n' "$cue" | tee -a "$RACE_MANIFEST"
+        fi
+    }
+    stage_race_cue "course_intro" "course.intro"
+    stage_race_cue "start" "start.grid"
+    stage_race_cue "countdown" "countdown"
+    stage_race_cue "final_lap" "final.lap"
+    stage_race_cue "finish" "race.finish.best"
+    stage_race_cue "finish_good" "race.finish.good"
+    stage_race_cue "finish_bad" "race.finish.bad"
+else
+    echo "::warning::Race jingle ZIP not found; race-event cues stay silent"
+    printf 'Race event archive missing; all cues silent.\n' > "$RACE_MANIFEST"
 fi
 
 echo "Asset staging complete."
