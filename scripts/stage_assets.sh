@@ -38,7 +38,7 @@ copy_optional "racing_game_menu_bpm165.mp3" \
 copy_optional "darkness_road_climax_remake_bpm180.mp3" \
     "$AUDIO_DIR/music/darkness_road_climax_remake_bpm180.mp3"
 
-# Extract only the four race cues needed by the game. Keep the original ZIP
+# Extract the named race-event cues needed by the game. Keep the original ZIP
 # untouched and use filename keywords rather than guessing from audio content.
 RACE_ZIP="$ROOT/mp3_racing_game_finish_jingle.zip"
 RACE_MANIFEST="$AUDIO_DIR/race_events/manifest.txt"
@@ -86,10 +86,13 @@ if [[ -f "$RACE_ZIP" ]]; then
         fi
     }
 
-    stage_race_cue "start" "start|select|ready|begin|choose"
-    stage_race_cue "countdown" "count.?down|321|3.?2.?1"
-    stage_race_cue "final_lap" "final.?lap|last.?lap|lastlap|lap.?final"
-    stage_race_cue "finish" "finish|goal|victory|complete|winner|result"
+    stage_race_cue "course_intro" "course.intro"
+    stage_race_cue "start" "start.grid"
+    stage_race_cue "countdown" "countdown"
+    stage_race_cue "final_lap" "final.lap"
+    stage_race_cue "finish" "race.finish.best"
+    stage_race_cue "finish_good" "race.finish.good"
+    stage_race_cue "finish_bad" "race.finish.bad"
 else
     echo "::warning::Race jingle ZIP not found; race-event cues remain silent"
     printf 'Race event archive missing; all cues silent.\n' > "$RACE_MANIFEST"

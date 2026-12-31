@@ -38,7 +38,7 @@ void AudioEngine::setMusicStreams(
 }
 
 void AudioEngine::setRaceCueStreams(
-    const std::array<StreamingMp3*, 4>& cues) {
+    const std::array<StreamingMp3*, 7>& cues) {
     raceCueStreams_ = cues;
 }
 

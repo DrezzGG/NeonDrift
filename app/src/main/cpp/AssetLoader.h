@@ -49,11 +49,14 @@ struct AudioAssetMap {
     std::string unassignedSfx;
     std::string menuMusic = "audio/music/racing_game_menu_bpm165.mp3";
     std::string driftMusic = "audio/music/darkness_road_climax_remake_bpm180.mp3";
-    std::array<std::string, 4> raceEvents = {
+    std::array<std::string, 7> raceEvents = {
         "audio/race_events/start.mp3",
-        "audio/race_events/countdown.mp3",
+        "",
         "audio/race_events/final_lap.mp3",
-        "audio/race_events/finish.mp3"
+        "audio/race_events/finish.mp3",
+        "audio/race_events/course_intro.mp3",
+        "audio/race_events/finish_good.mp3",
+        "audio/race_events/finish_bad.mp3"
     };
 };
 

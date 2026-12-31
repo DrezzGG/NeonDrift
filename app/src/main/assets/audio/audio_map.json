@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "runtime_base": "audio/",
   "engine_blend": "linear_crossfade_in_array_order",
   "normalized_vehicle_speed": {
@@ -19,9 +19,12 @@
   "menu_music": "music/racing_game_menu_bpm165.mp3",
   "drift_music": "music/darkness_road_climax_remake_bpm180.mp3",
   "race_start": "race_events/start.mp3",
-  "race_countdown": "race_events/countdown.mp3",
+  "race_countdown": "",
   "race_final_lap": "race_events/final_lap.mp3",
   "race_finish": "race_events/finish.mp3",
+  "race_course_intro": "race_events/course_intro.mp3",
+  "race_finish_good": "race_events/finish_good.mp3",
+  "race_finish_bad": "race_events/finish_bad.mp3",
   "formats": ["wav", "mp3", "ogg"],
   "mp3_music_mode": "background_decode_to_bounded_ring",
   "missing_asset_behavior": "log_warning_and_continue_silent",

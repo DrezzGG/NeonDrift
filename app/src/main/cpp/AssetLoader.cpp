@@ -683,7 +683,9 @@ bool loadAudioAssetMap(
     const auto applyMappedPath = [&](const char* key, std::string& target) {
         std::string relativePath;
         if (readJsonStringValue(json, key, 0, relativePath)) {
-            if (isSafeRelativeAssetPath(relativePath)) {
+            if (relativePath.empty()) {
+                target.clear();
+            } else if (isSafeRelativeAssetPath(relativePath)) {
                 target = runtimeBase + relativePath;
             } else {
                 ASSET_LOGW("Unsafe audio path ignored for key %s", key);
@@ -696,6 +698,9 @@ bool loadAudioAssetMap(
     applyMappedPath("race_countdown", output.raceEvents[1]);
     applyMappedPath("race_final_lap", output.raceEvents[2]);
     applyMappedPath("race_finish", output.raceEvents[3]);
+    applyMappedPath("race_course_intro", output.raceEvents[4]);
+    applyMappedPath("race_finish_good", output.raceEvents[5]);
+    applyMappedPath("race_finish_bad", output.raceEvents[6]);
 
     ASSET_LOGI("Audio map loaded from %s", assetPath);
     for (std::size_t i = 0; i < output.engineLayers.size(); ++i) {

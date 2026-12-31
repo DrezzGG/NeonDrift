@@ -35,7 +35,7 @@ struct EngineState {
     AudioEngine audio;
     StreamingMp3 menuMusic;
     StreamingMp3 driftMusic;
-    std::array<StreamingMp3, 4> raceCues;
+    std::array<StreamingMp3, 7> raceCues;
 };
 
 void destroyEgl(EglState& state) {
@@ -230,7 +230,7 @@ extern "C" void android_main(android_app* app) {
     const bool driftMusicStarted =
         engine.driftMusic.start(assets, audioMap.driftMusic.c_str(), true);
 
-    std::array<StreamingMp3*, 4> raceCuePointers{};
+    std::array<StreamingMp3*, 7> raceCuePointers{};
     int raceCuesStarted = 0;
     for (std::size_t i = 0; i < engine.raceCues.size(); ++i) {
         if (!audioMap.raceEvents[i].empty() &&

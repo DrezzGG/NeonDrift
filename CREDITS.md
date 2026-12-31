@@ -10,7 +10,7 @@ This file records the source and license information currently known. Assets wit
 | loop_0.wav through loop_5.wav | domasx2, [Racing Car Engine Sound Loops](https://opengameart.org/content/racing-car-engine-sound-loops) | CC0 | Six engine RPM layers. Source and author are recorded for provenance. |
 | racing_game_menu_bpm165.mp3 | MintoDog, OpenGameArt.org | CC0 | Menu background music; streamed from MP3 at runtime. Original file is kept at repository root and staged to audio/music. |
 | darkness_road_climax_remake_bpm180.mp3 | MintoDog, OpenGameArt.org | CC0 | Drift/gameplay background music; streamed from MP3 at runtime. Original file is kept at repository root and staged to audio/music. |
-| mp3_racing_game_finish_jingle.zip | MintoDog, OpenGameArt.org | CC0 | Race event jingles. Build staging selects the MP3 files by their original filenames and maps them to start, countdown, final-lap, and finish cues. |
+| mp3_racing_game_finish_jingle.zip | MintoDog, OpenGameArt.org | CC0 | Contains Course Intro, Start Grid, Final Lap, and Race Finish Bad/Good/Best jingles. Staging maps these exact named files to separate streamed race cues. No countdown-named MP3 is present, so countdown remains silent. |
 | tires_squal_loop.wav | Source being checked by project owner | **UNVERIFIED** | Not staged into Android assets or included in APKs. Runtime channel stays silent until the source and redistribution license are confirmed. |
 | sfx kart game.mp3 | Source being checked by project owner | **UNVERIFIED** | Not staged into Android assets or included in APKs. Audible contents and redistribution license are not verified. |
 
@@ -37,7 +37,8 @@ This file records the source and license information currently known. Assets wit
 ## Asset staging
 
 - `scripts/stage_assets.sh` copies verified CC0 engine loops and music into Android assets.
-- The MintoDog ZIP is scanned for MP3 filenames matching start/select, countdown, final-lap, and finish cues. Matched files are staged under canonical names in `audio/race_events/`.
+- The MintoDog ZIP is scanned for its actual named tracks: Course Intro, Start Grid, Final Lap, and Race Finish Bad/Good/Best. These are staged under canonical cue names in `audio/race_events/`.
+- No countdown-named MP3 exists in the archive, so `race_countdown` is intentionally an empty path and uses silent fallback.
 - Unverified tire and kart SFX files are explicitly removed from Android asset output.
 - If a race-event name cannot be matched, that cue stays silent; the rest of the build continues.
 - If the Kenney model is absent or invalid, the C++ loader creates a primitive fallback vehicle.

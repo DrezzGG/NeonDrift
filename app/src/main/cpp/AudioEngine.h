@@ -19,7 +19,10 @@ enum class RaceAudioCue : std::uint8_t {
     Start = 0,
     Countdown = 1,
     FinalLap = 2,
-    Finish = 3
+    Finish = 3,
+    CourseIntro = 4,
+    FinishGood = 5,
+    FinishBad = 6
 };
 
 class AudioEngine final : public oboe::AudioStreamDataCallback,
@@ -34,7 +37,7 @@ public:
     void setEngineLayers(const std::array<const AudioClip*, 6>& clips);
     void setSkidClip(const AudioClip* clip);
     void setMusicStreams(StreamingMp3* menuMusic, StreamingMp3* driftMusic);
-    void setRaceCueStreams(const std::array<StreamingMp3*, 4>& cues);
+    void setRaceCueStreams(const std::array<StreamingMp3*, 7>& cues);
 
     void setEngineSpeed(float normalizedSpeed);
     void setSkidAmount(float amount);
@@ -82,9 +85,9 @@ private:
     const AudioClip* skidClip_ = nullptr;
     StreamingMp3* menuMusic_ = nullptr;
     StreamingMp3* driftMusic_ = nullptr;
-    std::array<StreamingMp3*, 4> raceCueStreams_{};
+    std::array<StreamingMp3*, 7> raceCueStreams_{};
     std::array<StreamCursor, 2> musicCursors_{};
-    std::array<StreamCursor, 4> raceCueCursors_{};
+    std::array<StreamCursor, 7> raceCueCursors_{};
 
     std::array<double, 6> engineCursors_{};
     double skidCursor_ = 0.0;
