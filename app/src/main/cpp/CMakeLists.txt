@@ -1,10 +1,27 @@
 cmake_minimum_required(VERSION 3.22.1)
-project(neondrift LANGUAGES CXX)
+project(neondrift LANGUAGES C CXX)
 
-add_library(neondrift SHARED main.cpp)
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-target_compile_features(neondrift PRIVATE cxx_std_17)
-target_compile_options(neondrift PRIVATE -Wall -Wextra -Wpedantic)
+add_library(neondrift SHARED
+    main.cpp
+    AssetLoader.cpp
+    cgltf_impl.c
+    StbVorbisBridge.c
+)
+
+target_include_directories(neondrift PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party
+)
+
+target_compile_options(neondrift PRIVATE
+    -Wall
+    -Wextra
+)
 
 find_library(android-lib android)
 find_library(log-lib log)
