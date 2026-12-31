@@ -1,5 +1,6 @@
 package com.drezz.neondrift;
 
+import android.content.res.AssetManager;
 import android.os.Bundle;
 import android.graphics.Color;
 import android.view.Gravity;
@@ -22,7 +23,7 @@ public final class MainActivity extends GameActivity
     private boolean surfaceReady = false;
     private boolean activityResumed = false;
 
-    private static native void nativeStart(Surface surface);
+    private static native void nativeStart(Surface surface, AssetManager assets);
     private static native void nativeStop();
 
     @Override
@@ -73,7 +74,7 @@ public final class MainActivity extends GameActivity
         if (activityResumed && surfaceReady && renderSurface != null) {
             Surface surface = renderSurface.getHolder().getSurface();
             if (surface != null && surface.isValid()) {
-                nativeStart(surface);
+                nativeStart(surface, getAssets());
             }
         }
     }
