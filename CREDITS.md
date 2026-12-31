@@ -39,7 +39,7 @@ The original `tires_squal_loop.wav` is used unchanged: no trimming, edits, or fo
 
 | Component | Pinned version / revision | Source | License |
 |---|---|---|---|
-| cgltf | v1.15, commit 360db1a95480fe102ae9c69b27c5d101167ff5ba | https://github.com/jkuhlmann/cgltf | MIT |
+| cgltf | v1.15, commit 360db1a95480fe102ae9c69b27c5d101167ff5ba | https://github.com/jkuhlmann/cgltf | MIT |\n| stb_image | v2.34 | https://github.com/nothings/stb | Public Domain or MIT; this project uses the Public Domain option |
 | stb_vorbis | v1.25, commit 033efa1bcb750136ac98e997d53833b758e0089b | https://github.com/nothings/stb | MIT or Public Domain; this project uses the Public Domain option |
 | dr_mp3 | v0.7.5, commit 113db5ac2a9c63eaef3da104b42356fba636ff66 | https://github.com/mackron/dr_libs | Public Domain or MIT-0; this project uses Public Domain |
 | Oboe | 1.11.2 | https://github.com/google/oboe | Apache License 2.0 |
