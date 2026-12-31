@@ -143,7 +143,7 @@ Selected assets are staged under app/src/main/assets/citykit/: commercial buildi
 - [x] Compose an initial City Kit district from the staged road, commercial, industrial, suburban, lighting, traffic-light, cone, barrier, and fence models.
 - [x] Add static obstacle collision boxes and a bounded play region for the initial city block.
 - [x] Preserve the latest 256-particle typed smoke/dust/spark system, continuous rear-wheel marks, and all existing touch, audio, graphics, vehicle selection, and settings behavior.
-- [ ] Build/packaging CI for the combined map runtime and smoke update is pending.
+- [x] Build/packaging CI for the combined map runtime and smoke update is green (run #96).
 - [ ] Physical Android-device validation remains required for model scale, road placement, spawn correctness, collision feel, renderer memory, and frame pacing.
 
 Known asset substitution:
@@ -174,3 +174,13 @@ Known asset substitution:
 - [x] Add live speed/score/combo/time HUD, 2,500-point challenge target, locally saved best drift score, and saved coin balance with one coin per 2,500 earned points per run.
 - [ ] Circuit start/finish checkpoints, lap timing, and ghost-lap replay remain Stage 3 follow-up work; the current Time Attack is a 60-second score challenge, not a full lap trial.
 - [ ] Garage custom paint/rims/neon, handling upgrades, and multi-step missions remain outstanding.
+
+
+## Stage 2C — model-aligned collision and drift parking
+
+- [x] CI run #96 is green after the 256-particle smoke/dust/spark update (both ABIs, JNI export, and packaged assets).
+- [x] Race collision now measures the currently selected car's transformed GLB geometry and tests its centre, four corners, and four edge midpoints against road-surface triangles.
+- [x] Race spawn direction corrected: the former heading kept the car centre on the asphalt but put body corners outside the track. The new heading is checked against the complete selected-car footprint.
+- [x] City obstacle collision bounds now come from the same placed GLB geometry used for rendering, instead of guessed generic boxes. Road tiles remain driveable.
+- [x] City Kit road tiles are connected edge-to-edge, buildings and urban props are scaled up, and a cone/barrier slalom plus procedural parking-bay markings form the initial drift-parking area.
+- [ ] Physical Android-device visual/collision checks remain outstanding; CI verifies compilation and asset packaging, not gameplay feel.

@@ -153,6 +153,12 @@ struct StaticCollisionBox {
     float halfX = 1.0f, halfZ = 1.0f;
 };
 
+struct VehicleFootprint {
+    float minX = -0.65f, maxX = 0.65f;
+    float minZ = -1.45f, maxZ = 1.45f;
+    float collisionRadius = 1.60f;
+};
+
 struct PlacedModel {
     ModelAsset asset;
     float transform[16] = {
@@ -223,6 +229,7 @@ struct EngineState {
     std::vector<RoadTriangleXZ> roadSurface;
     std::vector<PlacedModel> mapObjects;
     std::vector<StaticCollisionBox> mapCollisionBoxes;
+    VehicleFootprint vehicleFootprint;
     int selectedMapIndex = 1;
     int selectedDriveMode = 0;
     float modeElapsedSeconds = 0.0f;
@@ -451,19 +458,89 @@ bool pointOnRoad(const EngineState& engine, float x, float z) {
 }
 
 bool vehicleFootprintOnRoad(const EngineState& engine, float x, float z, float yaw) {
-    constexpr float halfLength = 0.80f, halfWidth = 0.40f;
-    const float fx = std::sin(yaw), fz = std::cos(yaw);
-    const float sx = std::cos(yaw), sz = -std::sin(yaw);
-    const float points[5][2] = {
-        {x, z},
-        {x + fx * halfLength + sx * halfWidth, z + fz * halfLength + sz * halfWidth},
-        {x + fx * halfLength - sx * halfWidth, z + fz * halfLength - sz * halfWidth},
-        {x - fx * halfLength + sx * halfWidth, z - fz * halfLength + sz * halfWidth},
-        {x - fx * halfLength - sx * halfWidth, z - fz * halfLength - sz * halfWidth}
+    const VehicleFootprint& footprint = engine.vehicleFootprint;
+    const float centerX = (footprint.minX + footprint.maxX) * 0.5f;
+    const float centerZ = (footprint.minZ + footprint.maxZ) * 0.5f;
+    const float c = std::cos(yaw), s = std::sin(yaw);
+    const float points[9][2] = {
+        {centerX, centerZ},
+        {footprint.minX, footprint.minZ}, {footprint.maxX, footprint.minZ},
+        {footprint.minX, footprint.maxZ}, {footprint.maxX, footprint.maxZ},
+        {centerX, footprint.minZ}, {centerX, footprint.maxZ},
+        {footprint.minX, centerZ}, {footprint.maxX, centerZ}
     };
-    for (const auto& point : points)
-        if (!pointOnRoad(engine, point[0], point[1])) return false;
+    for (const auto& point : points) {
+        const float worldX = x + c * point[0] + s * point[1];
+        const float worldZ = z - s * point[0] + c * point[1];
+        if (!pointOnRoad(engine, worldX, worldZ)) return false;
+    }
     return true;
+}
+
+bool calculateVehicleFootprint(const ModelAsset& model, VehicleFootprint& output) {
+    float minX = std::numeric_limits<float>::max();
+    float maxX = std::numeric_limits<float>::lowest();
+    float minZ = std::numeric_limits<float>::max();
+    float maxZ = std::numeric_limits<float>::lowest();
+    bool found = false;
+    for (const ModelPart& part : model.parts) {
+        const std::size_t begin = std::min<std::size_t>(
+            part.firstIndex, model.indices.size());
+        const std::size_t end = std::min<std::size_t>(
+            model.indices.size(),
+            begin + static_cast<std::size_t>(part.indexCount));
+        for (std::size_t i = begin; i < end; ++i) {
+            const std::uint32_t index = model.indices[i];
+            if (index >= model.vertices.size()) continue;
+            const ModelVertex& vertex = model.vertices[index];
+            const float* m = part.nodeTransform;
+            const float x = m[0] * vertex.position[0] +
+                            m[4] * vertex.position[1] +
+                            m[8] * vertex.position[2] + m[12];
+            const float z = m[2] * vertex.position[0] +
+                            m[6] * vertex.position[1] +
+                            m[10] * vertex.position[2] + m[14];
+            if (!std::isfinite(x) || !std::isfinite(z)) continue;
+            minX = std::min(minX, x); maxX = std::max(maxX, x);
+            minZ = std::min(minZ, z); maxZ = std::max(maxZ, z);
+            found = true;
+        }
+    }
+    if (!found || maxX - minX < 0.5f || maxZ - minZ < 0.5f) return false;
+    constexpr float kCollisionMargin = 0.055f;
+    output.minX = minX - kCollisionMargin;
+    output.maxX = maxX + kCollisionMargin;
+    output.minZ = minZ - kCollisionMargin;
+    output.maxZ = maxZ + kCollisionMargin;
+    const float halfX = (output.maxX - output.minX) * 0.5f;
+    const float halfZ = (output.maxZ - output.minZ) * 0.5f;
+    output.collisionRadius = std::sqrt(halfX * halfX + halfZ * halfZ);
+    return true;
+}
+
+bool vehicleIntersectsStaticBox(const EngineState& engine,
+                                float x, float z, float yaw,
+                                const StaticCollisionBox& obstacle) {
+    const VehicleFootprint& footprint = engine.vehicleFootprint;
+    const float c = std::cos(yaw), s = std::sin(yaw);
+    const float corners[4][2] = {
+        {footprint.minX, footprint.minZ}, {footprint.maxX, footprint.minZ},
+        {footprint.minX, footprint.maxZ}, {footprint.maxX, footprint.maxZ}
+    };
+    float minX = std::numeric_limits<float>::max();
+    float maxX = std::numeric_limits<float>::lowest();
+    float minZ = std::numeric_limits<float>::max();
+    float maxZ = std::numeric_limits<float>::lowest();
+    for (const auto& corner : corners) {
+        const float wx = x + c * corner[0] + s * corner[1];
+        const float wz = z - s * corner[0] + c * corner[1];
+        minX = std::min(minX, wx); maxX = std::max(maxX, wx);
+        minZ = std::min(minZ, wz); maxZ = std::max(maxZ, wz);
+    }
+    return maxX >= obstacle.x - obstacle.halfX &&
+           minX <= obstacle.x + obstacle.halfX &&
+           maxZ >= obstacle.z - obstacle.halfZ &&
+           minZ <= obstacle.z + obstacle.halfZ;
 }
 
 void buildRoadSurfaceCollision(EngineState& engine) {
@@ -516,7 +593,7 @@ void buildRoadSurfaceCollision(EngineState& engine) {
 }
 
 void addSceneObject(EngineState& engine, AAssetManager* assets, const char* path,
-                    float x, float z, float yaw, float scale) {
+                    float x, float z, float yaw, float scale, bool solid = false) {
     ModelAsset model;
     if (!loadGlbModel(assets, path, model)) {
         LOGW("Optional city prop unavailable: %s", path);
@@ -530,6 +607,47 @@ void addSceneObject(EngineState& engine, AAssetManager* assets, const char* path
     PlacedModel placed;
     placed.asset = std::move(model);
     mat4Multiply(translation, rotateScale, placed.transform);
+
+    if (solid) {
+        float minX = std::numeric_limits<float>::max();
+        float maxX = std::numeric_limits<float>::lowest();
+        float minZ = std::numeric_limits<float>::max();
+        float maxZ = std::numeric_limits<float>::lowest();
+        bool found = false;
+        for (const ModelPart& part : placed.asset.parts) {
+            const std::size_t begin = std::min<std::size_t>(
+                part.firstIndex, placed.asset.indices.size());
+            const std::size_t end = std::min<std::size_t>(
+                placed.asset.indices.size(),
+                begin + static_cast<std::size_t>(part.indexCount));
+            float modelTransform[16];
+            mat4Multiply(placed.transform, part.nodeTransform, modelTransform);
+            for (std::size_t i = begin; i < end; ++i) {
+                const std::uint32_t index = placed.asset.indices[i];
+                if (index >= placed.asset.vertices.size()) continue;
+                const ModelVertex& vertex = placed.asset.vertices[index];
+                const float px = modelTransform[0] * vertex.position[0] +
+                                 modelTransform[4] * vertex.position[1] +
+                                 modelTransform[8] * vertex.position[2] +
+                                 modelTransform[12];
+                const float pz = modelTransform[2] * vertex.position[0] +
+                                 modelTransform[6] * vertex.position[1] +
+                                 modelTransform[10] * vertex.position[2] +
+                                 modelTransform[14];
+                minX = std::min(minX, px); maxX = std::max(maxX, px);
+                minZ = std::min(minZ, pz); maxZ = std::max(maxZ, pz);
+                found = true;
+            }
+        }
+        if (found) {
+            constexpr float kPropCollisionMargin = 0.08f;
+            engine.mapCollisionBoxes.push_back({
+                (minX + maxX) * 0.5f, (minZ + maxZ) * 0.5f,
+                std::max(0.12f, (maxX - minX) * 0.5f + kPropCollisionMargin),
+                std::max(0.12f, (maxZ - minZ) * 0.5f + kPropCollisionMargin)
+            });
+        }
+    }
     engine.mapObjects.push_back(std::move(placed));
 }
 
@@ -570,14 +688,28 @@ void loadMapSelection(EngineState& engine, AAssetManager* assets, int mapIndex) 
                     engine.arenaMinZ = (minZ - engine.trackCenterZ) * engine.trackScale;
                     engine.arenaMaxZ = (maxZ - engine.trackCenterZ) * engine.trackScale;
                     buildRoadSurfaceCollision(engine);
-                    engine.vehicle.x = -2.10f; engine.vehicle.z = 1.00f;
-                    engine.vehicle.yaw = 0.0f;
+                    // The imported start straight runs along world +X.
+                    engine.vehicle.x = -2.10f;
+                    engine.vehicle.z = 1.00f;
+                    engine.vehicle.yaw = kPi * 0.5f;
                     if (!vehicleFootprintOnRoad(engine, engine.vehicle.x,
-                                                engine.vehicle.z, engine.vehicle.yaw))
-                        LOGW("Race spawn validation failed on imported road surface");
-                    LOGI("Race track normalized: scale=%.4f bounds X[%.2f, %.2f] Z[%.2f, %.2f]",
+                                                engine.vehicle.z, engine.vehicle.yaw)) {
+                        bool foundOrientation = false;
+                        for (int direction = 0; direction < 16 && !foundOrientation; ++direction) {
+                            const float yaw = static_cast<float>(direction) *
+                                              (2.0f * kPi / 16.0f);
+                            if (vehicleFootprintOnRoad(engine, -2.10f, 1.00f, yaw)) {
+                                engine.vehicle.yaw = yaw;
+                                foundOrientation = true;
+                            }
+                        }
+                        if (!foundOrientation)
+                            LOGW("Race spawn footprint did not validate for the selected car");
+                    }
+                    LOGI("Race track normalized: scale=%.4f bounds X[%.2f, %.2f] Z[%.2f, %.2f] spawn=(%.2f, %.2f, %.2f)",
                          engine.trackScale, engine.arenaMinX, engine.arenaMaxX,
-                         engine.arenaMinZ, engine.arenaMaxZ);
+                         engine.arenaMinZ, engine.arenaMaxZ, engine.vehicle.x,
+                         engine.vehicle.z, engine.vehicle.yaw);
                 } else {
                     engine.trackMapLoaded = false;
                 }
@@ -593,39 +725,74 @@ void loadMapSelection(EngineState& engine, AAssetManager* assets, int mapIndex) 
             LOGW("Race GLB unavailable; bounded practice fallback enabled");
         }
     } else if (engine.selectedMapIndex == 2) {
-        engine.arenaMinX = -42.0f; engine.arenaMaxX = 42.0f;
-        engine.arenaMinZ = -42.0f; engine.arenaMaxZ = 42.0f;
-        addSceneObject(engine, assets, "citykit/roads/road-crossroad.glb", 0, 0, 0, 4.2f);
-        addSceneObject(engine, assets, "citykit/roads/road-straight.glb", 0, 12, 0, 4.2f);
-        addSceneObject(engine, assets, "citykit/roads/road-straight.glb", 0, -12, 0, 4.2f);
-        addSceneObject(engine, assets, "citykit/roads/road-straight.glb", -12, -12, kPi*0.5f, 4.0f);
-        addSceneObject(engine, assets, "citykit/roads/road-straight.glb", 12, -12, kPi*0.5f, 4.0f);
-        // A roundabout tile is the available drift-parking substitute from the Roads kit.
-        addSceneObject(engine, assets, "citykit/roads/road-roundabout.glb", 0, -27, 0, 5.0f);
-        addSceneObject(engine, assets, "citykit/commercial/building-a.glb", -22, 13, 0.3f, 3.0f);
-        addSceneObject(engine, assets, "citykit/commercial/building-f.glb", 22, 13, -0.4f, 3.0f);
-        addSceneObject(engine, assets, "citykit/commercial/building-skyscraper-a.glb", -23, -14, 0, 2.8f);
-        addSceneObject(engine, assets, "citykit/industrial/building-b.glb", 23, -15, 0.2f, 3.0f);
-        addSceneObject(engine, assets, "citykit/industrial/shipping-container-a.glb", 29, 0, 0, 2.4f);
-        addSceneObject(engine, assets, "citykit/suburban/building-type-a.glb", -31, 1, 0, 2.8f);
-        addSceneObject(engine, assets, "citykit/suburban/tree-small.glb", 31, 1, 0, 2.8f);
-        addSceneObject(engine, assets, "citykit/suburban/tree-large.glb", 25, 26, 0, 2.8f);
-        addSceneObject(engine, assets, "citykit/suburban/fence.glb", -31, 8, 0, 1.2f);
-        addSceneObject(engine, assets, "citykit/roads/traffic-light-object-vertical.glb", -4.2f, 4.2f, 0, 2.2f);
-        addSceneObject(engine, assets, "citykit/roads/light-square.glb", 8, 8, 0, 2.2f);
-        addSceneObject(engine, assets, "citykit/roads/construction-cone.glb", 7, -23, 0, 1.7f);
-        addSceneObject(engine, assets, "citykit/roads/construction-barrier.glb", 10, -23, 0, 1.8f);
-        addSceneObject(engine, assets, "citykit/suburban/fence.glb", -7, 7, 0, 1.8f);
-        engine.mapCollisionBoxes = {
-            {-22,13,4.8f,4.8f}, {22,13,4.8f,4.8f},
-            {-23,-14,4.7f,4.7f}, {23,-15,4.8f,4.8f},
-            {29,0,2.5f,4.0f}, {-31,1,4.3f,4.3f}, {31,1,4.3f,4.3f},
-            {25,26,1.8f,1.8f}, {7,-23,0.8f,0.8f}, {10,-23,1.4f,0.8f}
-        };
-        engine.vehicle.x = 0.0f; engine.vehicle.z = -18.0f;
+        engine.arenaMinX = -72.0f; engine.arenaMaxX = 72.0f;
+        engine.arenaMinZ = -72.0f; engine.arenaMaxZ = 72.0f;
+
+        // Four-way city centre with 14 m road tiles. Repeated road pieces join
+        // edge-to-edge, so the player does not hit invisible gaps between models.
+        addSceneObject(engine, assets, "citykit/roads/road-crossroad.glb",
+                       0.0f, 0.0f, 0.0f, 14.0f);
+        for (int offset : {-28, -14, 14, 28}) {
+            addSceneObject(engine, assets, "citykit/roads/road-straight.glb",
+                           0.0f, static_cast<float>(offset), 0.0f, 14.0f);
+            addSceneObject(engine, assets, "citykit/roads/road-straight.glb",
+                           static_cast<float>(offset), 0.0f, kPi * 0.5f, 14.0f);
+        }
+        addSceneObject(engine, assets, "citykit/roads/road-roundabout.glb",
+                       42.0f, 0.0f, 0.0f, 10.0f);
+        addSceneObject(engine, assets, "citykit/roads/road-straight.glb",
+                       42.0f, 18.0f, 0.0f, 14.0f);
+
+        // City Kit blocks. Collision extents are measured from placed GLB geometry.
+        addSceneObject(engine, assets, "citykit/commercial/building-a.glb",
+                       -23.0f, 23.0f, 0.3f, 9.0f, true);
+        addSceneObject(engine, assets, "citykit/commercial/building-f.glb",
+                       23.0f, 23.0f, -0.4f, 8.5f, true);
+        addSceneObject(engine, assets, "citykit/commercial/building-skyscraper-a.glb",
+                       -23.0f, -23.0f, 0.0f, 8.0f, true);
+        addSceneObject(engine, assets, "citykit/industrial/building-b.glb",
+                       23.0f, -23.0f, 0.2f, 7.0f, true);
+        addSceneObject(engine, assets, "citykit/industrial/shipping-container-a.glb",
+                       39.0f, -24.0f, 0.0f, 6.0f, true);
+        addSceneObject(engine, assets, "citykit/suburban/building-type-a.glb",
+                       -42.0f, 23.0f, 0.0f, 8.0f, true);
+        addSceneObject(engine, assets, "citykit/suburban/tree-small.glb",
+                       39.0f, 25.0f, 0.0f, 9.0f, true);
+        addSceneObject(engine, assets, "citykit/suburban/tree-large.glb",
+                       28.0f, 40.0f, 0.0f, 9.0f, true);
+        addSceneObject(engine, assets, "citykit/suburban/fence.glb",
+                       -43.0f, 13.0f, 0.0f, 16.0f, true);
+        addSceneObject(engine, assets, "citykit/suburban/fence.glb",
+                       -43.0f, 31.0f, 0.0f, 16.0f, true);
+
+        addSceneObject(engine, assets, "citykit/roads/traffic-light-object-vertical.glb",
+                       -7.5f, 7.5f, 0.0f, 12.0f, true);
+        addSceneObject(engine, assets, "citykit/roads/traffic-light-object-vertical.glb",
+                       7.5f, -7.5f, kPi, 12.0f, true);
+        addSceneObject(engine, assets, "citykit/roads/light-square.glb",
+                       -8.0f, -8.0f, 0.0f, 12.0f, true);
+        addSceneObject(engine, assets, "citykit/roads/light-square.glb",
+                       8.0f, 8.0f, 0.0f, 12.0f, true);
+
+        // The available Roads Kit cones/barriers create a temporary drift-parking slalom.
+        for (int i = 0; i < 6; ++i) {
+            const float x = 32.0f + static_cast<float>(i % 3) * 9.0f;
+            const float z = (i < 3) ? -12.0f : 12.0f;
+            addSceneObject(engine, assets, "citykit/roads/construction-cone.glb",
+                           x, z, 0.0f, 2.2f, true);
+        }
+        addSceneObject(engine, assets, "citykit/roads/construction-barrier.glb",
+                       28.0f, -19.0f, 0.0f, 2.4f, true);
+        addSceneObject(engine, assets, "citykit/roads/construction-barrier.glb",
+                       55.0f, 19.0f, kPi * 0.5f, 2.4f, true);
+
+        engine.vehicle.x = 0.0f;
+        engine.vehicle.z = -18.0f;
         engine.vehicle.yaw = 0.0f;
-        LOGI("Procedural city loaded with %zu City Kit objects", engine.mapObjects.size());
+        LOGI("City/drift map loaded: %zu City Kit objects, %zu model-derived collisions",
+             engine.mapObjects.size(), engine.mapCollisionBoxes.size());
     } else {
+        // Infinity Flat Sandbox stays open, with no nearby prop or artificial wall.
         engine.arenaMinX = -100000.0f; engine.arenaMaxX = 100000.0f;
         engine.arenaMinZ = -100000.0f; engine.arenaMaxZ = 100000.0f;
         engine.vehicle.x = 0.0f; engine.vehicle.z = 0.0f;
@@ -638,13 +805,11 @@ void loadMapSelection(EngineState& engine, AAssetManager* assets, int mapIndex) 
     engine.vehicle.skidAmount = 0.0f;
     engine.lastSafeX = engine.vehicle.x; engine.lastSafeZ = engine.vehicle.z;
     engine.cameraInitialized = false;
-    resetDriveModeSession(engine, engine.selectedDriveMode);
     engine.rearWheelHistoryValid.fill(false);
     for (SkidMark& mark : engine.skidMarks) mark.age = 99.0f;
     for (GpuParticle& particle : engine.particles) particle.positionLife[3] = 0.0f;
     engine.particleDirty.fill(false);
 }
-
 void cacheRearWheelOffsets(EngineState& engine) {
     std::array<bool, 2> found{{false, false}};
     for (const ModelPart& part : engine.playerCar.parts) {
@@ -662,6 +827,17 @@ void cacheRearWheelOffsets(EngineState& engine) {
         engine.rearWheelLocalZ[0] = engine.rearWheelLocalZ[1];
     }
     engine.rearWheelHistoryValid.fill(false);
+}
+
+void refreshVehicleFootprint(EngineState& engine) {
+    if (!calculateVehicleFootprint(engine.playerCar, engine.vehicleFootprint)) {
+        engine.vehicleFootprint = VehicleFootprint{};
+        LOGW("Vehicle bounds unavailable; conservative fallback footprint active");
+        return;
+    }
+    LOGI("Vehicle footprint X[%.2f, %.2f] Z[%.2f, %.2f]",
+         engine.vehicleFootprint.minX, engine.vehicleFootprint.maxX,
+         engine.vehicleFootprint.minZ, engine.vehicleFootprint.maxZ);
 }
 
 void rearWheelWorldPositions(const EngineState& engine,
@@ -759,7 +935,7 @@ void releaseRenderer(RendererState& renderer) {
 bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
                         const std::vector<PlacedModel>& mapObjects,
                         const std::array<GpuParticle, kParticleCount>& initialParticles,
-                        RendererState& renderer) {
+                        int selectedMapIndex, RendererState& renderer) {
     writeStartupStage("native: renderer and shader initialization started");
     const char* rendererNameRaw = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
     const char* vendorNameRaw = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
@@ -1282,11 +1458,22 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
             appendGuideQuad(-85.0f, static_cast<float>(coordinate),
                             85.0f, static_cast<float>(coordinate), 0.018f, 0.22f);
         }
-        constexpr float rail = tuning::kArenaHalfExtent;
-        appendGuideQuad(-rail, -rail, rail, -rail, 0.10f, 0.72f);
-        appendGuideQuad(-rail, rail, rail, rail, 0.10f, 0.72f);
-        appendGuideQuad(-rail, -rail, -rail, rail, 0.10f, 0.72f);
-        appendGuideQuad(rail, -rail, rail, rail, 0.10f, 0.72f);
+        if (selectedMapIndex == 2) {
+            // Marked drift-parking stalls beside the City Kit roundabout.
+            for (int bay = 0; bay <= 5; ++bay) {
+                const float x = 27.0f + static_cast<float>(bay) * 6.0f;
+                appendGuideQuad(x, 24.0f, x, 42.0f, 0.055f, 0.86f);
+            }
+            appendGuideQuad(24.0f, 24.0f, 60.0f, 24.0f, 0.055f, 0.86f);
+            appendGuideQuad(24.0f, 42.0f, 60.0f, 42.0f, 0.055f, 0.86f);
+            appendGuideQuad(24.0f, 33.0f, 60.0f, 33.0f, 0.035f, 0.52f);
+        } else {
+            constexpr float rail = tuning::kArenaHalfExtent;
+            appendGuideQuad(-rail, -rail, rail, -rail, 0.10f, 0.72f);
+            appendGuideQuad(-rail, rail, rail, rail, 0.10f, 0.72f);
+            appendGuideQuad(-rail, -rail, -rail, rail, 0.10f, 0.72f);
+            appendGuideQuad(rail, -rail, rail, rail, 0.10f, 0.72f);
+        }
     }
     renderer.proceduralVertexCount = guides.size();
     glGenBuffers(1, &renderer.proceduralBuffer);
@@ -1567,7 +1754,13 @@ void drawFrame(EglState& egl, RendererState& renderer,
     glUniformMatrix4fv(renderer.modelLocation, 1, GL_FALSE, groundModel);
     glUniform1i(renderer.hasTextureLocation, 0);
     glUniform1i(renderer.floorModeLocation, 1);
-    glUniform3f(renderer.tintLocation, 0.985f, 0.99f, 1.0f);
+    if (engine.selectedMapIndex == 2) {
+        glUniform3f(renderer.tintLocation, 0.17f, 0.19f, 0.22f);
+    } else if (engine.selectedMapIndex == 1) {
+        glUniform3f(renderer.tintLocation, 0.52f, 0.55f, 0.59f);
+    } else {
+        glUniform3f(renderer.tintLocation, 0.985f, 0.99f, 1.0f);
+    }
     glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr);
     glUniform1i(renderer.floorModeLocation, 0);
 
@@ -1978,7 +2171,7 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
         std::ceil(distance / tuning::kCollisionStepDistance))));
     const float stepX = moveX / static_cast<float>(subSteps);
     const float stepZ = moveZ / static_cast<float>(subSteps);
-    const float radius = tuning::kVehicleCollisionRadius;
+    const float radius = engine.vehicleFootprint.collisionRadius;
     const float safeMinX = engine.arenaMinX + radius;
     const float safeMaxX = engine.arenaMaxX - radius;
     const float safeMinZ = engine.arenaMinZ + radius;
@@ -2020,15 +2213,9 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
             }
         }
         if (!collided && engine.selectedMapIndex == 2) {
-            constexpr float obstacleRadius = 0.72f;
             for (const StaticCollisionBox& obstacle : engine.mapCollisionBoxes) {
-                const float nearestX = std::clamp(candidateX,
-                    obstacle.x - obstacle.halfX, obstacle.x + obstacle.halfX);
-                const float nearestZ = std::clamp(candidateZ,
-                    obstacle.z - obstacle.halfZ, obstacle.z + obstacle.halfZ);
-                const float dx = candidateX - nearestX;
-                const float dz = candidateZ - nearestZ;
-                if (dx * dx + dz * dz < obstacleRadius * obstacleRadius) {
+                if (vehicleIntersectsStaticBox(engine, candidateX, candidateZ,
+                                               car.yaw, obstacle)) {
                     candidateX = car.x;
                     candidateZ = car.z;
                     boundaryCollision = true;
@@ -2421,6 +2608,7 @@ extern "C" void android_main(android_app* app) {
         loadGlbModel(assets, initialCarPath.c_str(), engine.playerCar);
     if (!modelLoaded) makeFallbackVehicle(engine.playerCar);
     cacheRearWheelOffsets(engine);
+    refreshVehicleFootprint(engine);
     writeStartupStage(modelLoaded
         ? "native: selected vehicle loaded"
         : "native: selected vehicle fallback loaded");
@@ -2555,6 +2743,7 @@ extern "C" void android_main(android_app* app) {
                 engine.playerCar = std::move(newCar);
                 engine.selectedCarIndex = requestedCar;
                 cacheRearWheelOffsets(engine);
+                refreshVehicleFootprint(engine);
                 engine.vehicle.speed = 0.0f;
                 engine.vehicle.driftAngle = 0.0f;
                 for (GpuParticle& particle : engine.particles) {
@@ -2574,7 +2763,7 @@ extern "C" void android_main(android_app* app) {
         if (!engine.renderer.ready && engine.egl.context != EGL_NO_CONTEXT) {
             if (!initializeRenderer(engine.playerCar, engine.trackMap,
                                     engine.mapObjects, engine.particles,
-                                    engine.renderer)) {
+                                    engine.selectedMapIndex, engine.renderer)) {
                 writeStartupStage("native: shader or renderer initialization failed");
                 LOGE("Vehicle renderer initialization failed; clear-only fallback active");
             }

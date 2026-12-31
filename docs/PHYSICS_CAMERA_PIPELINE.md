@@ -120,3 +120,11 @@ The root assetpack ZIP contains four nested Kenney City Kit packs. A small subse
 - The HUD reports speed, score/combo, Time Attack remaining time, wallet coins, and personal best. Android app preferences persist the selected mode, best drift score, and coin balance.
 - One virtual coin is awarded per 2,500 points earned during a run. This is a local prototype reward counter; no purchases, networking, or monetized currency are involved.
 - Time Attack currently runs as a 60-second drift-score challenge. Circuit checkpoints, lap timer, and ghost replay are not yet implemented.
+
+
+## Vehicle footprint and map collision
+
+- The selected car's collision footprint is calculated from transformed GLB vertices and refreshed whenever the car changes. The same footprint is used for road-surface checks and city obstacle overlap tests.
+- Race collision samples the footprint centre, four corners, and four edge midpoints against upward-facing triangles from the imported track surface. The start heading is validated so the selected car begins fully on the asphalt.
+- City Kit obstacle boxes are generated from the placed model's geometry and transform. Road pieces are intentionally non-solid; buildings, trees, fences, street lights, cones, and barriers are solid.
+- The procedural city includes connected 14-unit road tiles and marked drift-parking bays beside a roundabout; the Infinity Flat Sandbox remains open.
