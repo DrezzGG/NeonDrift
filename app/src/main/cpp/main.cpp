@@ -1497,7 +1497,10 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
         car.bodyRoll *= std::max(0.0f, 1.0f - dt * 5.0f);
         car.skidAmount = 0.0f;
         engine.rearWheelHistoryValid.fill(false);
-        if (t >= 1.0f) { engine.respawning = false; engine.blockedSeconds = 0.0f; }
+        if (t >= 1.0f) {
+            engine.respawning = false;
+            engine.blockedSeconds = 0.0f;
+        }
         engine.audio.setEngineSpeed(0.0f);
         engine.audio.setSkidAmount(0.0f);
         engine.audio.setMusicScene(AudioMusicScene::Menu);
@@ -1506,21 +1509,26 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
 
     const CarHandling& h = kCarHandling[static_cast<std::size_t>(
         std::clamp(engine.selectedCarIndex, 0, 24))];
-    const float oldForwardX = std::sin(car.yaw), oldForwardZ = std::cos(car.yaw);
-    const float oldRightX = std::cos(car.yaw), oldRightZ = -std::sin(car.yaw);
+    const float oldForwardX = std::sin(car.yaw);
+    const float oldForwardZ = std::cos(car.yaw);
+    const float oldRightX = std::cos(car.yaw);
+    const float oldRightZ = -std::sin(car.yaw);
     float longitudinal = car.velocityX * oldForwardX + car.velocityZ * oldForwardZ;
     float lateral = car.velocityX * oldRightX + car.velocityZ * oldRightZ;
     if (std::abs(car.velocityX) + std::abs(car.velocityZ) < 0.001f) {
-        longitudinal = car.speed; lateral = 0.0f;
+        longitudinal = car.speed;
+        lateral = 0.0f;
     }
 
     // Reverse first slows forward motion, then accelerates backwards.
     if (reverseInput > 0.001f) {
-        const float acceleration = longitudinal > 0.35f ? h.braking : h.acceleration * 0.58f;
-        if (longitudinal > 0.35f)
+        const float acceleration = longitudinal > 0.35f
+            ? h.braking : h.acceleration * 0.58f;
+        if (longitudinal > 0.35f) {
             longitudinal = std::max(0.0f, longitudinal - acceleration * reverseInput * dt);
-        else
+        } else {
             longitudinal -= acceleration * reverseInput * dt;
+        }
         car.velocityX = oldForwardX * longitudinal + oldRightX * lateral;
         car.velocityZ = oldForwardZ * longitudinal + oldRightZ * lateral;
     } else if (throttle > 0.001f) {
@@ -1528,13 +1536,15 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
         car.velocityZ += oldForwardZ * throttle * h.acceleration * dt;
     }
 
-    float velocityMagnitude = std::sqrt(car.velocityX * car.velocityX +
-                                         car.velocityZ * car.velocityZ);
+    float velocityMagnitude = std::sqrt(
+        car.velocityX * car.velocityX + car.velocityZ * car.velocityZ);
     const float dragFactor = std::exp(-(0.16f + velocityMagnitude * 0.010f) * dt);
-    car.velocityX *= dragFactor; car.velocityZ *= dragFactor;
+    car.velocityX *= dragFactor;
+    car.velocityZ *= dragFactor;
     if (throttle < 0.01f && reverseInput < 0.01f) {
         const float rollingFactor = std::exp(-1.20f * dt);
-        car.velocityX *= rollingFactor; car.velocityZ *= rollingFactor;
+        car.velocityX *= rollingFactor;
+        car.velocityZ *= rollingFactor;
     }
 
     const float steeringAngle = steering * h.steering;
@@ -1544,13 +1554,16 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
                           std::tan(steeringAngle) * handbrakeBoost;
     car.yaw += yawRate * dt;
 
-    // Project world velocity into the new body frame. BRAKE reduces rear grip;
-    // counter-steer changes body yaw while the velocity vector keeps its inertia.
-    const float forwardX = std::sin(car.yaw), forwardZ = std::cos(car.yaw);
-    const float rightX = std::cos(car.yaw), rightZ = -std::sin(car.yaw);
+    // Body yaw and travel direction remain independent. BRAKE lowers rear grip;
+    // counter-steer changes chassis direction while velocity retains inertia.
+    const float forwardX = std::sin(car.yaw);
+    const float forwardZ = std::cos(car.yaw);
+    const float rightX = std::cos(car.yaw);
+    const float rightZ = -std::sin(car.yaw);
     const float bodySpeed = car.velocityX * forwardX + car.velocityZ * forwardZ;
     float lateralSpeed = car.velocityX * rightX + car.velocityZ * rightZ;
-    const float lateralGrip = std::max(0.16f, h.grip * (handbrake > 0.5f ? 0.34f : 1.0f));
+    const float lateralGrip = std::max(
+        0.16f, h.grip * (handbrake > 0.5f ? 0.34f : 1.0f));
     lateralSpeed *= std::exp(-lateralGrip * 2.8f * dt);
     car.speed = std::clamp(bodySpeed, -h.maxSpeed * 0.42f, h.maxSpeed);
     car.velocityX = forwardX * car.speed + rightX * lateralSpeed;
@@ -1561,185 +1574,17 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
     const float speedFactor = std::clamp(velocityMagnitude / 8.0f, 0.0f, 1.0f);
     car.steerAngle = steeringAngle * (0.32f + 0.50f * speedFactor);
     const float targetBodyRoll = std::clamp(
-        -steering * speedFactor * 0.075f - car.driftAngle * 0.19f, -0.16f, 0.16f);
+        -steering * speedFactor * 0.075f - car.driftAngle * 0.19f,
+        -0.16f, 0.16f);
     car.bodyRoll += (targetBodyRoll - car.bodyRoll) * std::min(1.0f, dt * 5.5f);
     for (std::size_t wheel = 0; wheel < 4; ++wheel) {
         const float side = (wheel == 0u || wheel == 2u) ? 1.0f : -1.0f;
-        car.wheelSpin[wheel] += std::max(0.0f, velocityMagnitude + yawRate * side * 0.48f) * dt / 0.34f;
+        car.wheelSpin[wheel] += std::max(
+            0.0f, velocityMagnitude + yawRate * side * 0.48f) * dt / 0.34f;
     }
 
-    const float moveX = car.velocityX * dt, moveZ = car.velocityZ * dt;
-    const float distance = std::sqrt(moveX * moveX + moveZ * moveZ);
-    const int subSteps = std::max(1, std::min(16, static_cast<int>(
-        std::ceil(distance / tuning::kCollisionStepDistance))));
-    const float stepX = moveX / static_cast<float>(subSteps);
-    const float stepZ = moveZ / static_cast<float>(subSteps);
-    const float radius = tuning::kVehicleCollisionRadius;
-    const float safeMinX = engine.arenaMinX + radius, safeMaxX = engine.arenaMaxX - radius;
-    const float safeMinZ = engine.arenaMinZ + radius, safeMaxZ = engine.arenaMaxZ - radius;
-    bool collided = false, boundaryCollision = false, trafficCollision = false;
-    float reflectedX = std::sin(car.yaw) * (car.speed < 0.0f ? -1.0f : 1.0f);
-    float reflectedZ = std::cos(car.yaw) * (car.speed < 0.0f ? -1.0f : 1.0f);
-
-    for (int step = 0; step < subSteps; ++step) {
-        float candidateX = car.x + stepX, candidateZ = car.z + stepZ;
-        if (candidateX > safeMaxX || candidateX < safeMinX) {
-            const bool hitPositiveX = candidateX > safeMaxX;
-            candidateX = std::clamp(candidateX, safeMinX, safeMaxX);
-            reflectedX = hitPositiveX ? -std::abs(reflectedX) : std::abs(reflectedX);
-            boundaryCollision = collided = true;
-        }
-        if (candidateZ > safeMaxZ || candidateZ < safeMinZ) {
-            const bool hitPositiveZ = candidateZ > safeMaxZ;
-            candidateZ = std::clamp(candidateZ, safeMinZ, safeMaxZ);
-            reflectedZ = hitPositiveZ ? -std::abs(reflectedZ) : std::abs(reflectedZ);
-            boundaryCollision = collided = true;
-        }
-        for (const VehicleState& other : engine.trafficVehicles) {
-            const float dx = candidateX - other.x, dz = candidateZ - other.z;
-            const float distanceSq = dx * dx + dz * dz;
-            const float minDistance = tuning::kVehicleCollisionRadius * 2.0f;
-            if (distanceSq < minDistance * minDistance) {
-                const float dist = std::sqrt(std::max(0.0f, distanceSq));
-                const float normalX = dist > 0.001f ? dx / dist : std::sin(car.yaw);
-                const float normalZ = dist > 0.001f ? dz / dist : std::cos(car.yaw);
-                candidateX = other.x + normalX * minDistance;
-                candidateZ = other.z + normalZ * minDistance;
-                trafficCollision = collided = true;
-            }
-        }
-        car.x = candidateX; car.z = candidateZ;
-        if (collided) break;
-    }
-    if (boundaryCollision) {
-        car.velocityX = reflectedX * velocityMagnitude * 0.30f;
-        car.velocityZ = reflectedZ * velocityMagnitude * 0.30f;
-        car.speed *= 0.30f; car.driftAngle *= 0.45f;
-        car.skidAmount = std::max(car.skidAmount, 0.42f);
-    } else if (trafficCollision) {
-        car.velocityX *= 0.35f; car.velocityZ *= 0.35f;
-        car.speed *= 0.35f; car.driftAngle *= 0.40f;
-        car.skidAmount = std::max(car.skidAmount, 0.48f);
-    }
-
-    if (!collided && car.x > safeMinX + 2.0f && car.x < safeMaxX - 2.0f &&
-        car.z > safeMinZ + 2.0f && car.z < safeMaxZ - 2.0f) {
-        engine.lastSafeX = car.x; engine.lastSafeZ = car.z;
-    }
-    if (trafficCollision && throttle >= tuning::kStuckThrottleThreshold &&
-        std::abs(car.speed) <= tuning::kStuckSpeedThreshold) engine.blockedSeconds += dt;
-    else if (!trafficCollision) engine.blockedSeconds = 0.0f;
-    if (engine.blockedSeconds >= tuning::kStuckCollisionSeconds) {
-        engine.respawning = true; engine.respawnElapsed = 0.0f;
-        engine.respawnStartX = car.x; engine.respawnStartZ = car.z;
-        car.speed = car.velocityX = car.velocityZ = 0.0f;
-        car.driftAngle = 0.0f; engine.rearWheelHistoryValid.fill(false);
-        LOGI("Anti-stuck recovery: easing vehicle to last safe lane point");
-        return;
-    }
-
-    const float driftRatio = std::clamp(std::abs(car.driftAngle) / 0.62f, 0.0f, 1.0f);
-    const float lateralRatio = std::clamp(std::abs(lateralSpeed) / 7.5f, 0.0f, 1.0f);
-    car.skidAmount = std::clamp(std::max(driftRatio, lateralRatio) * speedFactor *
-        (0.52f + handbrake * 0.48f), 0.0f, 1.0f);
-
-    const bool makingMarks = std::abs(car.speed) > 4.0f && car.skidAmount > 0.18f &&
-        (handbrake > 0.18f || std::abs(car.driftAngle) > 0.13f);
-    float wheelX[2]{}, wheelZ[2]{};
-    rearWheelWorldPositions(engine, wheelX, wheelZ);
-    if (makingMarks) {
-        for (int side = 0; side < 2; ++side) {
-            const std::size_t i = static_cast<std::size_t>(side);
-            if (engine.rearWheelHistoryValid[i]) {
-                const float dx = wheelX[side] - engine.previousRearWheelX[i];
-                const float dz = wheelZ[side] - engine.previousRearWheelZ[i];
-                if (dx * dx + dz * dz > 0.000004f) {
-                    SkidMark& mark = engine.skidMarks[engine.nextSkidMark];
-                    mark.startX = engine.previousRearWheelX[i];
-                    mark.startZ = engine.previousRearWheelZ[i];
-                    mark.endX = wheelX[side]; mark.endZ = wheelZ[side]; mark.age = 0.0f;
-                    engine.nextSkidMark = (engine.nextSkidMark + 1) % engine.skidMarks.size();
-                }
-            }
-            engine.previousRearWheelX[i] = wheelX[side];
-            engine.previousRearWheelZ[i] = wheelZ[side];
-            engine.rearWheelHistoryValid[i] = true;
-        }
-    } else {
-        engine.rearWheelHistoryValid.fill(false);
-    }
-    for (SkidMark& mark : engine.skidMarks) if (mark.age < 30.0f) mark.age += dt;
-
-    auto emitParticle = [&engine](float x, float y, float z,
-                                  float vx, float vy, float vz,
-                                  float life, float size, bool spark) {
-        const std::size_t index = engine.nextParticle;
-        GpuParticle& particle = engine.particles[index];
-        particle.positionLife[0] = x; particle.positionLife[1] = y;
-        particle.positionLife[2] = z; particle.positionLife[3] = life;
-        particle.velocitySize[0] = vx; particle.velocitySize[1] = vy;
-        particle.velocitySize[2] = vz; particle.velocitySize[3] = spark ? -size : size;
-        engine.particleDirty[index] = true;
-        engine.nextParticle = (index + 1) % kParticleCount;
-    };
-    engine.particleEmitTimer += dt;
-    if (makingMarks && engine.particleEmitTimer >= 0.032f) {
-        engine.particleEmitTimer = 0.0f;
-        for (int side = 0; side < 2; ++side) {
-            const float kick = (side == 0 ? -1.0f : 1.0f) * (0.16f + driftRatio * 0.28f);
-            emitParticle(wheelX[side], 0.22f, wheelZ[side],
-                -car.velocityX * 0.035f + std::cos(car.yaw) * kick,
-                0.36f + driftRatio * 0.20f,
-                -car.velocityZ * 0.035f - std::sin(car.yaw) * kick,
-                1.10f, 10.0f + static_cast<float>(engine.nextParticle % 6), false);
-        }
-    }
-    if ((boundaryCollision || trafficCollision) && velocityMagnitude > 2.0f) {
-        for (int i = 0; i < 4; ++i) {
-            const float side = (i & 1) == 0 ? -1.0f : 1.0f;
-            emitParticle(car.x, 0.28f, car.z, side * (0.8f + i * 0.22f),
-                1.0f + (i % 3) * 0.35f, (i < 2 ? -1.0f : 1.0f) * 0.9f,
-                0.34f, 7.0f + i, true);
-        }
-    }
-
-    if (!engine.renderer.computeParticles) {
-        for (GpuParticle& particle : engine.particles) {
-            if (particle.positionLife[3] <= 0.0f) continue;
-            particle.positionLife[0] += particle.velocitySize[0] * dt;
-            particle.positionLife[1] += particle.velocitySize[1] * dt;
-            particle.positionLife[2] += particle.velocitySize[2] * dt;
-            particle.velocitySize[1] += 0.28f * dt;
-            particle.positionLife[3] -= dt;
-        }
-    }
-
-    engine.audio.setEngineSpeed(0.0f);
-        engine.audio.setSkidAmount(0.0f);
-        engine.audio.setMusicScene(AudioMusicScene::Menu);
-        return;
-    }
-    const CarHandling& h = kCarHandling[static_cast<std::size_t>(
-        std::clamp(engine.selectedCarIndex, 0, 24))];
-    const float drag=0.38f+car.speed*(0.045f+h.mass*0.012f);
-    car.speed=std::max(0.0f,std::min(h.maxSpeed,car.speed+(throttle*h.acceleration-brake*h.braking-drag)*dt));
-    const float steeringAngle=steering*h.steering, handbrakeBoost=handbrake>0.5f?1.45f:1.0f;
-    const float yawRate=(car.speed/(2.75f*h.mass))*std::tan(steeringAngle)*handbrakeBoost;
-    car.yaw+=yawRate*dt;
-    const float speedFactor=std::min(1.0f,car.speed/8.0f);
-    car.steerAngle=steering*h.steering*(0.32f+0.50f*speedFactor);
-    const float gripScale=1.18f-h.grip*0.22f;
-    const float targetDrift=steering*speedFactor*(handbrake>0.5f?0.55f:0.065f)*gripScale;
-    const float driftResponse=(handbrake>0.5f?4.5f:7.0f)*std::max(0.55f,h.grip);
-    car.driftAngle+=(targetDrift-car.driftAngle)*std::min(1.0f,dt*driftResponse);
-    for(std::size_t w=0;w<4;++w){
-        const float side=(w==0u||w==2u)?1.0f:-1.0f;
-        const float wheelSpeed=std::max(0.0f,car.speed+yawRate*side*0.48f);
-        car.wheelSpin[w]+=wheelSpeed*dt/0.34f;
-    }
-    const float heading = car.yaw + car.driftAngle;
-    const float moveX = std::sin(heading) * car.speed * dt;
-    const float moveZ = std::cos(heading) * car.speed * dt;
+    const float moveX = car.velocityX * dt;
+    const float moveZ = car.velocityZ * dt;
     const float distance = std::sqrt(moveX * moveX + moveZ * moveZ);
     const int subSteps = std::max(1, std::min(16, static_cast<int>(
         std::ceil(distance / tuning::kCollisionStepDistance))));
@@ -1753,11 +1598,9 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
     bool collided = false;
     bool boundaryCollision = false;
     bool trafficCollision = false;
-    float reflectedX = std::sin(heading);
-    float reflectedZ = std::cos(heading);
+    float reflectedX = std::sin(car.yaw) * (car.speed < 0.0f ? -1.0f : 1.0f);
+    float reflectedZ = std::cos(car.yaw) * (car.speed < 0.0f ? -1.0f : 1.0f);
 
-    // Swept sub-stepping: every tested segment is <= 0.20 world units so a
-    // high-speed car cannot jump from one side of a thin guardrail to the other.
     for (int step = 0; step < subSteps; ++step) {
         float candidateX = car.x + stepX;
         float candidateZ = car.z + stepZ;
@@ -1775,9 +1618,6 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
             boundaryCollision = true;
             collided = true;
         }
-
-        // Future NPC cars use the same swept-circle collision path. This list
-        // stays empty in the current single-car scene, avoiding duplicate cars.
         for (const VehicleState& other : engine.trafficVehicles) {
             const float dx = candidateX - other.x;
             const float dz = candidateZ - other.z;
@@ -1799,84 +1639,122 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
     }
 
     if (boundaryCollision) {
-        // Deflect inward but preserve most momentum; no wall-induced crawl.
-        car.speed *= 0.90f;
-        car.driftAngle *= 0.65f;
-        if (std::abs(reflectedX) + std::abs(reflectedZ) > 0.001f)
-            car.yaw = std::atan2(reflectedX, reflectedZ) - car.driftAngle;
-        car.skidAmount = std::max(car.skidAmount, 0.18f);
+        car.velocityX = reflectedX * velocityMagnitude * 0.30f;
+        car.velocityZ = reflectedZ * velocityMagnitude * 0.30f;
+        car.speed *= 0.30f;
+        car.driftAngle *= 0.45f;
+        car.skidAmount = std::max(car.skidAmount, 0.42f);
     } else if (trafficCollision) {
-        car.speed *= 0.45f;
+        car.velocityX *= 0.35f;
+        car.velocityZ *= 0.35f;
+        car.speed *= 0.35f;
         car.driftAngle *= 0.40f;
-        car.skidAmount = std::max(car.skidAmount, 0.30f);
+        car.skidAmount = std::max(car.skidAmount, 0.48f);
     }
+
     if (!collided && car.x > safeMinX + 2.0f && car.x < safeMaxX - 2.0f &&
         car.z > safeMinZ + 2.0f && car.z < safeMaxZ - 2.0f) {
         engine.lastSafeX = car.x;
         engine.lastSafeZ = car.z;
     }
-    // Edge contact is not an anti-stuck condition; actor overlaps remain recoverable.
     if (trafficCollision && throttle >= tuning::kStuckThrottleThreshold &&
-        car.speed <= tuning::kStuckSpeedThreshold) engine.blockedSeconds += dt;
-    else if (!trafficCollision) engine.blockedSeconds = 0.0f;
+        std::abs(car.speed) <= tuning::kStuckSpeedThreshold) {
+        engine.blockedSeconds += dt;
+    } else if (!trafficCollision) {
+        engine.blockedSeconds = 0.0f;
+    }
     if (engine.blockedSeconds >= tuning::kStuckCollisionSeconds) {
         engine.respawning = true;
         engine.respawnElapsed = 0.0f;
         engine.respawnStartX = car.x;
         engine.respawnStartZ = car.z;
-        car.speed = 0.0f;
+        car.speed = car.velocityX = car.velocityZ = 0.0f;
         car.driftAngle = 0.0f;
+        engine.rearWheelHistoryValid.fill(false);
         LOGI("Anti-stuck recovery: easing vehicle to last safe lane point");
         return;
     }
 
-    const float turnSlip = std::abs(steering) * car.speed / 24.0f;
-    const float handbrakeSlip = handbrake * std::abs(steering) * car.speed / 22.0f;
-    car.skidAmount = std::max(0.0f, std::min(1.0f,
-        (turnSlip * 0.18f + handbrakeSlip) * speedFactor));
+    const float driftRatio = std::clamp(std::abs(car.driftAngle) / 0.62f, 0.0f, 1.0f);
+    const float lateralRatio = std::clamp(std::abs(lateralSpeed) / 7.5f, 0.0f, 1.0f);
+    car.skidAmount = std::clamp(
+        std::max(driftRatio, lateralRatio) * speedFactor * (0.52f + handbrake * 0.48f),
+        0.0f, 1.0f);
 
-    // Rear-wheel decals are light procedural quads, while smoke is GPU-updated.
-    engine.skidEmitTimer += dt;
-    if (handbrake > 0.25f && car.speed > 4.0f && car.skidAmount > 0.12f &&
-        engine.skidEmitTimer >= 0.020f) {
-        engine.skidEmitTimer = 0.0f;
-        SkidMark& mark = engine.skidMarks[engine.nextSkidMark];
-        mark.x = car.x;
-        mark.z = car.z;
-        mark.yaw = car.yaw + car.driftAngle;
-        mark.age = 0.0f;
-        engine.nextSkidMark =
-            (engine.nextSkidMark + 1) % engine.skidMarks.size();
+    const bool makingMarks = std::abs(car.speed) > 4.0f && car.skidAmount > 0.18f &&
+        (handbrake > 0.18f || std::abs(car.driftAngle) > 0.13f);
+    float wheelX[2]{};
+    float wheelZ[2]{};
+    rearWheelWorldPositions(engine, wheelX, wheelZ);
+    if (makingMarks) {
+        for (int side = 0; side < 2; ++side) {
+            const std::size_t i = static_cast<std::size_t>(side);
+            if (engine.rearWheelHistoryValid[i]) {
+                const float dx = wheelX[side] - engine.previousRearWheelX[i];
+                const float dz = wheelZ[side] - engine.previousRearWheelZ[i];
+                if (dx * dx + dz * dz > 0.000004f) {
+                    SkidMark& mark = engine.skidMarks[engine.nextSkidMark];
+                    mark.startX = engine.previousRearWheelX[i];
+                    mark.startZ = engine.previousRearWheelZ[i];
+                    mark.endX = wheelX[side];
+                    mark.endZ = wheelZ[side];
+                    mark.age = 0.0f;
+                    engine.nextSkidMark = (engine.nextSkidMark + 1) %
+                                          engine.skidMarks.size();
+                }
+            }
+            engine.previousRearWheelX[i] = wheelX[side];
+            engine.previousRearWheelZ[i] = wheelZ[side];
+            engine.rearWheelHistoryValid[i] = true;
+        }
+    } else {
+        engine.rearWheelHistoryValid.fill(false);
     }
     for (SkidMark& mark : engine.skidMarks) {
         if (mark.age < 30.0f) mark.age += dt;
     }
 
+    auto emitParticle = [&engine](float x, float y, float z,
+                                  float vx, float vy, float vz,
+                                  float life, float size, bool spark) {
+        const std::size_t index = engine.nextParticle;
+        GpuParticle& particle = engine.particles[index];
+        particle.positionLife[0] = x;
+        particle.positionLife[1] = y;
+        particle.positionLife[2] = z;
+        particle.positionLife[3] = life;
+        particle.velocitySize[0] = vx;
+        particle.velocitySize[1] = vy;
+        particle.velocitySize[2] = vz;
+        particle.velocitySize[3] = spark ? -size : size;
+        engine.particleDirty[index] = true;
+        engine.nextParticle = (index + 1) % kParticleCount;
+    };
+
     engine.particleEmitTimer += dt;
-    if (handbrake > 0.2f && car.speed > 4.5f && car.skidAmount > 0.14f &&
-        engine.particleEmitTimer >= 0.045f) {
+    if (makingMarks && engine.particleEmitTimer >= 0.032f) {
         engine.particleEmitTimer = 0.0f;
-        const float rearX = car.x - std::sin(car.yaw) * 0.9f;
-        const float rearZ = car.z - std::cos(car.yaw) * 0.9f;
-        const float sideX = std::cos(car.yaw);
-        const float sideZ = -std::sin(car.yaw);
-        for (int side = -1; side <= 1; side += 2) {
-            const std::size_t index = engine.nextParticle;
-            GpuParticle& particle = engine.particles[index];
-            particle.positionLife[0] = rearX + sideX * 0.38f * side;
-            particle.positionLife[1] = 0.12f;
-            particle.positionLife[2] = rearZ + sideZ * 0.38f * side;
-            particle.positionLife[3] = 0.85f;
-            particle.velocitySize[0] = -std::sin(car.yaw) * 0.45f;
-            particle.velocitySize[1] = 0.35f;
-            particle.velocitySize[2] = -std::cos(car.yaw) * 0.45f;
-            particle.velocitySize[3] = 5.0f + static_cast<float>(index % 5);
-            engine.particleDirty[index] = true;
-            engine.nextParticle = (index + 1) % kParticleCount;
+        for (int side = 0; side < 2; ++side) {
+            const float kick = (side == 0 ? -1.0f : 1.0f) *
+                               (0.16f + driftRatio * 0.28f);
+            emitParticle(wheelX[side], 0.22f, wheelZ[side],
+                -car.velocityX * 0.035f + std::cos(car.yaw) * kick,
+                0.36f + driftRatio * 0.20f,
+                -car.velocityZ * 0.035f - std::sin(car.yaw) * kick,
+                1.10f, 10.0f + static_cast<float>(engine.nextParticle % 6), false);
+        }
+    }
+    if ((boundaryCollision || trafficCollision) && velocityMagnitude > 2.0f) {
+        for (int i = 0; i < 4; ++i) {
+            const float side = (i & 1) == 0 ? -1.0f : 1.0f;
+            emitParticle(car.x, 0.28f, car.z,
+                side * (0.8f + static_cast<float>(i) * 0.22f),
+                1.0f + static_cast<float>(i % 3) * 0.35f,
+                (i < 2 ? -1.0f : 1.0f) * 0.9f,
+                0.34f, 7.0f + static_cast<float>(i), true);
         }
     }
 
-    // CPU fallback updates the same particle layout when compute shaders are unavailable.
     if (!engine.renderer.computeParticles) {
         for (GpuParticle& particle : engine.particles) {
             if (particle.positionLife[3] <= 0.0f) continue;
@@ -1891,11 +1769,10 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
     engine.audio.setEngineSpeed(std::abs(car.speed) / 30.0f);
     engine.audio.setSkidAmount(car.skidAmount);
     engine.audio.setMusicScene(
-        car.skidAmount > 0.16f && car.speed > 6.0f
+        car.skidAmount > 0.16f && std::abs(car.speed) > 6.0f
             ? AudioMusicScene::Drift
             : AudioMusicScene::Menu);
 }
-
 void destroyEgl(EglState& state) {
     if (state.display != EGL_NO_DISPLAY) {
         eglMakeCurrent(state.display, EGL_NO_SURFACE,
