@@ -5,6 +5,15 @@ set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+find_package(game-activity REQUIRED CONFIG)
+find_package(oboe REQUIRED CONFIG)
+
+# Keep GameActivity's native entry point in the final shared library.
+set(CMAKE_SHARED_LINKER_FLAGS
+    "${CMAKE_SHARED_LINKER_FLAGS} -u GameActivity_onCreate"
+)
 
 add_library(neondrift SHARED
     main.cpp
@@ -30,6 +39,8 @@ find_library(gles-lib GLESv3)
 
 target_link_libraries(neondrift
     PRIVATE
+    game-activity::game-activity_static
+    oboe::oboe
     ${android-lib}
     ${log-lib}
     ${egl-lib}
