@@ -36,6 +36,7 @@ These files are currently stored at the repository root, and their extensions ar
 
 | Component | Pinned version | Source | License |
 |---|---|---|---|
+| AndroidX Core | 1.19.0 | https://github.com/androidx/androidx | Apache License 2.0 |
 | AndroidX Games Activity | 4.4.2 | https://developer.android.com/games/agdk/game-activity and https://github.com/androidx/androidx | Apache License 2.0 |
 | Oboe | 1.11.2 | https://github.com/google/oboe | Apache License 2.0 |
 
