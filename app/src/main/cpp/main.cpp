@@ -440,8 +440,8 @@ bool initializeRenderer(const ModelAsset& model,
 
     // Build the dynamic smoke SSBO/VBO once; ES 3.0 falls back to CPU updates.
     glGenBuffers(1, &renderer.particleBuffer);
-    glBindBuffer(GL_SHADER_STORAGE_BUFFER, renderer.particleBuffer);
-    glBufferData(GL_SHADER_STORAGE_BUFFER, sizeof(GpuParticle) * kParticleCount,
+    glBindBuffer(GL_ARRAY_BUFFER, renderer.particleBuffer);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(GpuParticle) * kParticleCount,
                  initialParticles.data(), GL_DYNAMIC_DRAW);
 
     if (glMajor > 3 || (glMajor == 3 && glMinor >= 1)) {
@@ -773,8 +773,8 @@ void drawFrame(EglState& egl, RendererState& renderer,
 
     // ES 3.1/3.2 compute path updates smoke on-GPU; ES 3.0 uploads CPU fallback.
     if (renderer.particleBuffer != 0 && renderer.particleDrawProgram != 0) {
-        glBindBuffer(GL_SHADER_STORAGE_BUFFER, renderer.particleBuffer);
         if (renderer.computeParticles) {
+            glBindBuffer(GL_SHADER_STORAGE_BUFFER, renderer.particleBuffer);
             for (std::size_t i = 0; i < engine.particleDirty.size(); ++i) {
                 if (!engine.particleDirty[i]) continue;
                 glBufferSubData(GL_SHADER_STORAGE_BUFFER,
