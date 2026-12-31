@@ -55,5 +55,5 @@ android {
 }
 
 dependencies {
-    implementation("com.google.androidgames: game-activity:3.0.5".replace(" ", ""))
+    implementation("com.google.androidgames:game-activity:3.0.5")
 }
