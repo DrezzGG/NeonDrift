@@ -1,13 +1,20 @@
 {
   "version": 1,
   "runtime_base": "audio/",
+  "engine_blend": "linear_crossfade_in_array_order",
+  "normalized_vehicle_speed": {
+    "minimum": 0.0,
+    "maximum": 1.0,
+    "layer_0": "lowest RPM",
+    "layer_5": "highest RPM"
+  },
   "engine_layers": [
-    { "file": "engine/loop_0.wav", "speed_min": 0.00, "speed_max": 0.20, "role": "lowest_rpm" },
-    { "file": "engine/loop_1.wav", "speed_min": 0.20, "speed_max": 0.40, "role": "low_rpm" },
-    { "file": "engine/loop_2.wav", "speed_min": 0.40, "speed_max": 0.60, "role": "mid_rpm" },
-    { "file": "engine/loop_3.wav", "speed_min": 0.60, "speed_max": 0.80, "role": "high_rpm" },
-    { "file": "engine/loop_4.wav", "speed_min": 0.80, "speed_max": 0.94, "role": "very_high_rpm" },
-    { "file": "engine/loop_5.wav", "speed_min": 0.94, "speed_max": 1.00, "role": "maximum_rpm" }
+    { "file": "engine/loop_0.wav", "role": "lowest_rpm" },
+    { "file": "engine/loop_1.wav", "role": "low_rpm" },
+    { "file": "engine/loop_2.wav", "role": "mid_rpm" },
+    { "file": "engine/loop_3.wav", "role": "high_rpm" },
+    { "file": "engine/loop_4.wav", "role": "very_high_rpm" },
+    { "file": "engine/loop_5.wav", "role": "maximum_rpm" }
   ],
   "tire_skid_loop": "sfx/tires_squal_loop.wav",
   "unassigned_audio": {
