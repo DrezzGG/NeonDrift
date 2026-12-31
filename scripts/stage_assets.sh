@@ -157,85 +157,6 @@ else
     : > "$CONTROLS_MANIFEST"
 fi
 
-
-# Stage a deliberately small selection from the four nested Kenney City Kit packs.
-# The outer assetpack.zip is an archive of archives; keep the source archive out of the APK.
-ASSET_PACK="$ROOT/assetpack.zip"
-CITY_DIR="$ANDROID_ASSETS/citykit"
-CITY_MANIFEST="$ANDROID_ASSETS/citykit_manifest.txt"
-: > "$CITY_MANIFEST"
-if [[ -f "$ASSET_PACK" ]]; then
-    unzip -tq "$ASSET_PACK"
-    CITY_TMP="$(mktemp -d)"
-    trap 'rm -rf "$CITY_TMP"' EXIT
-
-    stage_citykit_pack() {
-        local nested_zip="$1"
-        local pack_name="$2"
-        shift 2
-        local nested_path="$CITY_TMP/$nested_zip"
-        local entries texture_entry license_entry model_name model_entry destination
-        local pack_dir="$CITY_DIR/$pack_name"
-
-        unzip -p "$ASSET_PACK" "$nested_zip" > "$nested_path"
-        if [[ ! -s "$nested_path" ]]; then
-            echo "::error::Could not extract nested City Kit archive: $nested_zip"
-            exit 1
-        fi
-        unzip -tq "$nested_path"
-        entries="$(unzip -Z1 "$nested_path")"
-        texture_entry="$(printf '%s\n' "$entries" | grep -iE '^Models/GLB format/Textures/colormap\.png$' | head -n 1 || true)"
-        if [[ -z "$texture_entry" ]]; then
-            echo "::error::Missing GLB colormap in $nested_zip"
-            exit 1
-        fi
-
-        mkdir -p "$pack_dir/Textures" "$CITY_DIR/licenses"
-        unzip -p "$nested_path" "$texture_entry" > "$pack_dir/Textures/colormap.png"
-        [[ "$(od -An -t x1 -N8 "$pack_dir/Textures/colormap.png" | tr -d ' \n')" == "89504e470d0a1a0a" ]]
-        printf '%s/Textures/colormap.png\n' "$pack_name" >> "$CITY_MANIFEST"
-
-        license_entry="$(printf '%s\n' "$entries" | grep -iE '(^|/)License\.txt$' | head -n 1 || true)"
-        if [[ -n "$license_entry" ]]; then
-            unzip -p "$nested_path" "$license_entry" > "$CITY_DIR/licenses/$pack_name-License.txt"
-            printf 'licenses/%s-License.txt\n' "$pack_name" >> "$CITY_MANIFEST"
-        fi
-
-        for model_name in "$@"; do
-            model_entry="$(printf '%s\n' "$entries" | grep -iFx "Models/GLB format/$model_name" | head -n 1 || true)"
-            if [[ -z "$model_entry" ]]; then
-                echo "::error::City Kit model missing from $nested_zip: $model_name"
-                exit 1
-            fi
-            destination="$pack_dir/$model_name"
-            unzip -p "$nested_path" "$model_entry" > "$destination"
-            [[ "$(od -An -t x1 -N4 "$destination" | tr -d ' \n')" == "676c5446" ]]
-            printf '%s/%s\n' "$pack_name" "$model_name" >> "$CITY_MANIFEST"
-            echo "Staged City Kit asset: $pack_name/$model_name"
-        done
-    }
-
-    stage_citykit_pack "kenney_city-kit-commercial_2.1.zip" "commercial" \
-        "building-a.glb" "building-f.glb" "building-skyscraper-a.glb"
-    stage_citykit_pack "kenney_city-kit-industrial_2.0.zip" "industrial" \
-        "building-b.glb" "shipping-container-a.glb"
-    stage_citykit_pack "kenney_city-kit-roads.zip" "roads" \
-        "road-straight.glb" "road-crossroad.glb" "road-roundabout.glb" \
-        "construction-cone.glb" "construction-barrier.glb" \
-        "traffic-light-object-vertical.glb" "light-square.glb"
-    stage_citykit_pack "kenney_city-kit-suburban_20.zip" "suburban" \
-        "building-type-a.glb" "tree-large.glb" "tree-small.glb" "fence.glb"
-
-    sort -o "$CITY_MANIFEST" "$CITY_MANIFEST"
-    echo "Staged $(grep -c '\.glb$' "$CITY_MANIFEST") City Kit GLBs across four packs."
-    echo "--- City Kit license notes ---"
-    for license in "$CITY_DIR"/licenses/*-License.txt; do
-        [[ -f "$license" ]] && { echo "[$license]"; sed -n '1,24p' "$license"; }
-    done
-else
-    echo "::warning::assetpack.zip is missing; City Kit maps will use procedural fallback geometry."
-fi
-
 # Extract the actual named race cues without editing their audio data.
 RACE_ZIP="$ROOT/mp3_racing_game_finish_jingle.zip"
 RACE_MANIFEST="$AUDIO_DIR/race_events/manifest.txt"
@@ -290,4 +211,70 @@ else
     printf 'Race event archive missing; all cues silent.\n' > "$RACE_MANIFEST"
 fi
 
+
+# Stage selected models from the four nested Kenney City Kit archives.
+# The source ZIPs remain at the repository root; only selected GLBs/textures are packaged.
+ASSET_PACK="$ROOT/assetpack.zip"
+CITY_DIR="$ANDROID_ASSETS/citykit"
+CITY_MANIFEST="$ANDROID_ASSETS/citykit_manifest.txt"
+CITY_INVENTORY="$ANDROID_ASSETS/map_pack_inventory.txt"
+: > "$CITY_MANIFEST"
+: > "$CITY_INVENTORY"
+if [[ -s "$ASSET_PACK" ]]; then
+    unzip -tq "$ASSET_PACK"
+    CITY_TMP="$(mktemp -d)"
+    trap 'rm -rf "$CITY_TMP"' EXIT
+    unzip -Z1 "$ASSET_PACK" | while IFS= read -r nested_name; do echo "$nested_name" >> "$CITY_INVENTORY"; done
+    stage_citykit_pack() {
+        local nested_zip="$1"
+        local pack_name="$2"
+        shift 2
+        local nested_path="$CITY_TMP/$nested_zip"
+        local entries texture_entry license_entry model_name model_entry destination
+        local pack_dir="$CITY_DIR/$pack_name"
+        unzip -p "$ASSET_PACK" "$nested_zip" > "$nested_path"
+        if [[ ! -s "$nested_path" ]]; then
+            echo "::error::Could not extract nested City Kit archive: $nested_zip"
+            return 1
+        fi
+        unzip -tq "$nested_path"
+        entries="$(unzip -Z1 "$nested_path")"
+        texture_entry="$(grep -F "Models/GLB format/Textures/colormap.png" <<< "$entries" | head -n 1 || true)"
+        if [[ -z "$texture_entry" ]]; then
+            echo "::error::Missing GLB colormap in $nested_zip"
+            return 1
+        fi
+        mkdir -p "$pack_dir/Textures" "$CITY_DIR/licenses"
+        unzip -p "$nested_path" "$texture_entry" > "$pack_dir/Textures/colormap.png"
+        [[ "$(od -An -t x1 -N8 "$pack_dir/Textures/colormap.png" | tr -d " ")" == "89504e470d0a1a0a" ]]
+        echo "$pack_name/Textures/colormap.png" >> "$CITY_MANIFEST"
+        license_entry="$(grep -i "License.txt" <<< "$entries" | head -n 1 || true)"
+        if [[ -n "$license_entry" ]]; then
+            unzip -p "$nested_path" "$license_entry" > "$CITY_DIR/licenses/$pack_name-License.txt"
+            echo "licenses/$pack_name-License.txt" >> "$CITY_MANIFEST"
+        fi
+        for model_name in "$@"; do
+            model_entry="$(grep -F "Models/GLB format/$model_name" <<< "$entries" | head -n 1 || true)"
+            if [[ -z "$model_entry" ]]; then
+                echo "::error::City Kit model missing from $nested_zip: $model_name"
+                return 1
+            fi
+            destination="$pack_dir/$model_name"
+            unzip -p "$nested_path" "$model_entry" > "$destination"
+            [[ "$(od -An -t x1 -N4 "$destination" | tr -d " ")" == "676c5446" ]]
+            echo "$pack_name/$model_name" >> "$CITY_MANIFEST"
+            echo "Staged City Kit asset: $pack_name/$model_name"
+        done
+        echo "Pack: $nested_zip" >> "$CITY_INVENTORY"
+    }
+    stage_citykit_pack "kenney_city-kit-commercial_2.1.zip" "commercial" "building-a.glb" "building-f.glb" "building-skyscraper-a.glb"
+    stage_citykit_pack "kenney_city-kit-industrial_2.0.zip" "industrial" "building-b.glb" "shipping-container-a.glb"
+    stage_citykit_pack "kenney_city-kit-roads.zip" "roads" "road-straight.glb" "road-crossroad.glb" "road-roundabout.glb" "construction-cone.glb" "construction-barrier.glb" "traffic-light-object-vertical.glb" "light-square.glb"
+    stage_citykit_pack "kenney_city-kit-suburban_20.zip" "suburban" "building-type-a.glb" "tree-large.glb" "tree-small.glb" "fence.glb"
+    sort -o "$CITY_MANIFEST" "$CITY_MANIFEST"
+    echo "Staged $(grep -c ".glb" "$CITY_MANIFEST") City Kit GLBs across four packs."
+else
+    echo "::error::assetpack.zip is required for the selected map set."
+    exit 1
+fi
 echo "Asset staging complete."

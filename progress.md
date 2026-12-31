@@ -111,3 +111,10 @@ Selected assets are staged under app/src/main/assets/citykit/: commercial buildi
 
 - Rebuilt scripts/stage_assets.sh from the last clean baseline and consolidated City Kit staging into one deterministic block. This removes repeated nested-archive inventory/staging fragments that had accumulated in the prior script revision.
 - The script extracts only the selected commercial, industrial, roads, and suburban GLBs, their per-pack colormaps, and each supplied license notice. It also writes citykit_manifest.txt and map_pack_inventory.txt for CI artifacts.
+
+
+## City Kit staging repair — 2026-12-31
+
+- Replaced duplicated/corrupted City Kit staging fragments with one clean, deterministic extraction block based on the last clean asset-stage baseline.
+- The script keeps only the selected GLBs, the matching per-kit colormaps, and each pack's license notice; assetpack.zip itself is not copied into the APK.
+- The latest failed CI was caused by a shell syntax error in the staging script; this commit is intended to clear that gate before runtime map work continues.
