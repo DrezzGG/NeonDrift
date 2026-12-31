@@ -22,7 +22,7 @@ The engine accepts WAV, MP3 and OGG (Ogg Vorbis). Audio is staged into the APK b
 - tires_squal_loop.wav is mono PCM WAV, 24-bit, 96 kHz, 3 seconds.
 - sfx kart game.mp3 is MPEG-1 Layer III, 44.1 kHz, 192 kbps, approximately 81.9 seconds. Its ID3 tag identifies GarageBand 5.1C as the encoder. Its audible contents could not be verified here, so it remains unassigned.
 
-Edit audio_map.json to change the file-to-role mapping. The native mixer uses the six engine layers as a speed-controlled crossfade and the tire loop as a skid layer. Missing or invalid clips log a warning and remain silent.
+Edit audio_map.json to change the live file-to-role mapping. The native mixer linearly crossfades the six engine layers in array order from loop_0 at normalized vehicle speed 0.0 to loop_5 at 1.0; the bootstrap currently holds 0.0 until vehicle physics supplies real speed. The tire loop is controlled by normalized skid amount and stays silent until drift physics drives that value. Missing or invalid clips log a warning and remain silent.
 
 ## Build-time staging
 
