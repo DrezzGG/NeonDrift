@@ -1,10 +1,14 @@
 #include <jni.h>
+#include <android/asset_manager.h>
+#include <android/asset_manager_jni.h>
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
 #include <android/log.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
+
+#include "AssetLoader.h"
 
 #include <atomic>
 #include <chrono>
@@ -56,7 +60,13 @@ bool createEgl(ANativeWindow* window, EglState& state) {
         return false;
     }
 
-    if (!eglBindAPI(EGL_OPENGL_ES_API)) {\n        LOGE("eglBindAPI failed: 0x%x", eglGetError());\n        destroyEgl(state);\n        return false;\n    }\n\n    const EGLint configAttributes[] = {
+    if (!eglBindAPI(EGL_OPENGL_ES_API)) {
+        LOGE("eglBindAPI failed: 0x%x", eglGetError());
+        destroyEgl(state);
+        return false;
+    }
+
+    const EGLint configAttributes[] = {
         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT_KHR,
         EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
         EGL_RED_SIZE, 8,
@@ -114,12 +124,29 @@ bool createEgl(ANativeWindow* window, EglState& state) {
         return false;
     }
 
-    const char* version = reinterpret_cast<const char*>(glGetString(GL_VERSION));
-    LOGI("Renderer initialized. OpenGL: %s", version ? version : "unknown");
+    const char* version =
+        reinterpret_cast<const char*>(glGetString(GL_VERSION));
+    LOGI("Renderer initialized. OpenGL: %s",
+         version ? version : "unknown");
     return true;
 }
 
-void renderLoop(ANativeWindow* window) {
+void renderLoop(ANativeWindow* window, AAssetManager* assetManager) {
+    // Asset loading is deliberately fault-tolerant. Missing files result in
+    // generated vehicle geometry and an empty audio clip, never an abort.
+    ModelAsset playerCar;
+    const bool modelLoaded =
+        loadGlbModel(assetManager, "models/player_car.glb", playerCar);
+
+    AudioClip engineIdle;
+    const bool engineAudioLoaded =
+        loadOggClip(assetManager, "audio/engine_idle.ogg", engineIdle);
+
+    LOGI("Asset startup: model=%s (%zu vertices), engine_audio=%s",
+         modelLoaded ? "GLB" : "primitive fallback",
+         playerCar.vertices.size(),
+         engineAudioLoaded ? "decoded" : "silent");
+
     EglState egl;
     bool initialized = false;
 
@@ -162,7 +189,7 @@ void renderLoop(ANativeWindow* window) {
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_drezz_neondrift_MainActivity_nativeStart(
-        JNIEnv* env, jclass, jobject surface) {
+        JNIEnv* env, jclass, jobject surface, jobject javaAssetManager) {
     std::lock_guard<std::mutex> lock(lifecycleMutex);
 
     if (running.load()) {
@@ -170,18 +197,23 @@ Java_com_drezz_neondrift_MainActivity_nativeStart(
     }
 
     ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
-    if (!window) {
+    if (window == nullptr) {
         LOGE("ANativeWindow_fromSurface failed");
         return;
     }
 
+    AAssetManager* assetManager =
+        AAssetManager_fromJava(env, javaAssetManager);
+    if (assetManager == nullptr) {
+        LOGE("AAssetManager_fromJava failed; assets will use safe fallbacks");
+    }
+
     running.store(true);
-    renderThread = std::thread(renderLoop, window);
+    renderThread = std::thread(renderLoop, window, assetManager);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_drezz_neondrift_MainActivity_nativeStop(
-        JNIEnv*, jclass) {
+Java_com_drezz_neondrift_MainActivity_nativeStop(JNIEnv*, jclass) {
     std::lock_guard<std::mutex> lock(lifecycleMutex);
 
     if (!running.exchange(false)) {
