@@ -1002,7 +1002,17 @@ bool createEgl(ANativeWindow* window, EglState& state) {
     state.context = eglCreateContext(
         state.display, config, EGL_NO_CONTEXT, context32);
     if (state.context == EGL_NO_CONTEXT) {
-        LOGI("OpenGL ES 3.2 unavailable; trying ES 3.0");
+        LOGI("OpenGL ES 3.2 unavailable; trying ES 3.1");
+        const EGLint context31[] = {
+            EGL_CONTEXT_MAJOR_VERSION_KHR, 3,
+            EGL_CONTEXT_MINOR_VERSION_KHR, 1,
+            EGL_NONE
+        };
+        state.context = eglCreateContext(
+            state.display, config, EGL_NO_CONTEXT, context31);
+    }
+    if (state.context == EGL_NO_CONTEXT) {
+        LOGI("OpenGL ES 3.1 unavailable; trying ES 3.0");
         const EGLint context30[] = {
             EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE
         };
@@ -1010,7 +1020,7 @@ bool createEgl(ANativeWindow* window, EglState& state) {
             state.display, config, EGL_NO_CONTEXT, context30);
     }
     if (state.context == EGL_NO_CONTEXT) {
-        LOGE("Could not create ES 3.2 or ES 3.0 context: 0x%x", eglGetError());
+        LOGE("Could not create ES 3.2, ES 3.1 or ES 3.0 context: 0x%x", eglGetError());
         destroyEgl(state);
         return false;
     }
@@ -1194,6 +1204,11 @@ extern "C" void android_main(android_app* app) {
                 engine.selectedCarIndex = requestedCar;
                 engine.vehicle.speed = 0.0f;
                 engine.vehicle.driftAngle = 0.0f;
+                for (GpuParticle& particle : engine.particles) {
+                    particle.positionLife[3] = 0.0f;
+                }
+                engine.particleDirty.fill(false);
+                for (SkidMark& mark : engine.skidMarks) mark.age = 99.0f;
                 releaseRenderer(engine.renderer);
                 LOGI("Selected vehicle changed to %s",
                      kCarModelNames[engine.selectedCarIndex]);
