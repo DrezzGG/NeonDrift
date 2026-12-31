@@ -224,7 +224,7 @@ public final class MainActivity extends GameActivity {
         button.setTextSize(14.0f);
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         button.setGravity(Gravity.CENTER);
-        button.setPadding(dp(18), dp(13), dp(18), dp(13));
+        button.setPadding(dp(14), dp(8), dp(14), dp(8));
         button.setClickable(true);
         button.setFocusable(true);
         GradientDrawable background = new GradientDrawable();
@@ -248,7 +248,7 @@ public final class MainActivity extends GameActivity {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setGravity(Gravity.CENTER_HORIZONTAL);
-        panel.setPadding(dp(26), dp(24), dp(26), dp(24));
+        panel.setPadding(dp(22), dp(12), dp(22), dp(12));
         GradientDrawable panelBackground = new GradientDrawable();
         panelBackground.setColor(Color.WHITE);
         panelBackground.setCornerRadius(dp(20));
@@ -259,7 +259,7 @@ public final class MainActivity extends GameActivity {
         TextView title = new TextView(this);
         title.setText("NEONDRIFT");
         title.setTextColor(Color.rgb(20, 31, 47));
-        title.setTextSize(30.0f);
+        title.setTextSize(26.0f);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setGravity(Gravity.CENTER);
         panel.addView(title, new LinearLayout.LayoutParams(
@@ -272,7 +272,7 @@ public final class MainActivity extends GameActivity {
         subtitle.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams subtitleLayout = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subtitleLayout.topMargin = dp(6);
+        subtitleLayout.topMargin = dp(3);
         panel.addView(subtitle, subtitleLayout);
 
         menuSelectedVehicle = new TextView(this);
@@ -283,20 +283,20 @@ public final class MainActivity extends GameActivity {
         menuSelectedVehicle.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams selectedLayout = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        selectedLayout.topMargin = dp(24);
+        selectedLayout.topMargin = dp(10);
         panel.addView(menuSelectedVehicle, selectedLayout);
 
         TextView choose = makeMenuButton("PILIH KENDARAAN", false);
         LinearLayout.LayoutParams chooseLayout = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
-        chooseLayout.topMargin = dp(12);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+        chooseLayout.topMargin = dp(6);
         panel.addView(choose, chooseLayout);
         choose.setOnClickListener(view -> showVehiclePicker());
 
         TextView start = makeMenuButton("MULAI BERKENDARA", true);
         LinearLayout.LayoutParams startLayout = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-        startLayout.topMargin = dp(12);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        startLayout.topMargin = dp(6);
         panel.addView(start, startLayout);
         start.setOnClickListener(view -> startDriving());
 
@@ -306,8 +306,8 @@ public final class MainActivity extends GameActivity {
         credits.setTextSize(10.0f);
         credits.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams creditsLayout = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
-        creditsLayout.topMargin = dp(8);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(22));
+        creditsLayout.topMargin = dp(0);
         panel.addView(credits, creditsLayout);
         credits.setOnClickListener(view -> showCredits());
 
