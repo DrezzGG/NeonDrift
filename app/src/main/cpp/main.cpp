@@ -4,7 +4,7 @@
 #include <jni.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
-#include <GLES3/gl3.h>
+#include <GLES3/gl32.h>
 
 #include "game-activity/native_app_glue/android_native_app_glue.h"
 #include "AssetLoader.h"
@@ -39,6 +39,21 @@ std::atomic<float> gThrottle{0.0f};
 std::atomic<float> gBrake{0.0f};
 std::atomic<float> gSteering{0.0f};
 std::atomic<float> gHandbrake{0.0f};
+std::atomic<int> gSelectedCarIndex{5};
+
+constexpr std::array<const char*, 25> kCarModelNames = {
+    "ambulance", "delivery-flat", "delivery", "firetruck", "garbage-truck",
+    "hatchback-sports", "kart-oobi", "kart-oodi", "kart-ooli", "kart-oopi",
+    "kart-oozi", "police", "race-future", "race", "sedan-sports", "sedan",
+    "suv-luxury", "suv", "taxi", "tractor-police", "tractor-shovel",
+    "tractor", "truck-flat", "truck", "van"
+};
+
+std::string carAssetPath(int index) {
+    const int safeIndex = std::max(0, std::min(
+        static_cast<int>(kCarModelNames.size()) - 1, index));
+    return std::string("models/cars/") + kCarModelNames[safeIndex] + ".glb";
+}
 
 std::string gStartupStagePath;
 
@@ -74,10 +89,19 @@ struct RendererState {
     GLuint vertexBuffer = 0;
     GLuint indexBuffer = 0;
     GLuint texture = 0;
-    std::vector<GLuint> showcaseVertexBuffers;
-    std::vector<GLuint> showcaseIndexBuffers;
     GLuint groundVertexBuffer = 0;
     GLuint groundIndexBuffer = 0;
+    GLuint particleBuffer = 0;
+    GLuint particleComputeProgram = 0;
+    GLuint particleDrawProgram = 0;
+    GLint particleVpLocation = -1;
+    GLint particleDeltaLocation = -1;
+    bool computeParticles = false;
+    bool supportsEs32 = false;
+    GLuint skidMarkBuffer = 0;
+    std::size_t skidMarkVertexCount = 0;
+    GLuint proceduralBuffer = 0;
+    std::size_t proceduralVertexCount = 0;
     GLint viewProjectionLocation = -1;
     GLint modelLocation = -1;
     GLint hasTextureLocation = -1;
@@ -92,8 +116,12 @@ struct EngineState {
     bool hasWindow = false;
     bool paused = true;
     ModelAsset playerCar;
-    std::vector<ModelAsset> showcaseCars;
+    int selectedCarIndex = 5;
     VehicleState vehicle;
+    float cameraX = 0.0f;
+    float cameraY = 14.0f;
+    float cameraZ = -7.0f;
+    bool cameraInitialized = false;
     std::array<AudioClip, 6> engineLayers;
     AudioClip tireSkid;
     AudioEngine audio;
@@ -214,23 +242,22 @@ void releaseRenderer(RendererState& renderer) {
     if (renderer.texture != 0) glDeleteTextures(1, &renderer.texture);
     if (renderer.vertexBuffer != 0) glDeleteBuffers(1, &renderer.vertexBuffer);
     if (renderer.indexBuffer != 0) glDeleteBuffers(1, &renderer.indexBuffer);
-    for (GLuint buffer : renderer.showcaseVertexBuffers) {
-        if (buffer != 0) glDeleteBuffers(1, &buffer);
-    }
-    for (GLuint buffer : renderer.showcaseIndexBuffers) {
-        if (buffer != 0) glDeleteBuffers(1, &buffer);
-    }
     if (renderer.groundVertexBuffer != 0)
         glDeleteBuffers(1, &renderer.groundVertexBuffer);
     if (renderer.groundIndexBuffer != 0)
         glDeleteBuffers(1, &renderer.groundIndexBuffer);
+    if (renderer.particleBuffer != 0) glDeleteBuffers(1, &renderer.particleBuffer);
+    if (renderer.particleComputeProgram != 0)
+        glDeleteProgram(renderer.particleComputeProgram);
+    if (renderer.particleDrawProgram != 0)
+        glDeleteProgram(renderer.particleDrawProgram);
+    if (renderer.skidMarkBuffer != 0) glDeleteBuffers(1, &renderer.skidMarkBuffer);
+    if (renderer.proceduralBuffer != 0) glDeleteBuffers(1, &renderer.proceduralBuffer);
     if (renderer.program != 0) glDeleteProgram(renderer.program);
     renderer = RendererState{};
 }
 
-bool initializeRenderer(const ModelAsset& model,
-                        const std::vector<ModelAsset>& showcaseCars,
-                        RendererState& renderer) {
+bool initializeRenderer(const ModelAsset& model, RendererState& renderer) {
     writeStartupStage("native: renderer and shader initialization started");
     static const char* vertexSource = R"(
         #version 300 es
@@ -318,34 +345,13 @@ bool initializeRenderer(const ModelAsset& model,
                  static_cast<GLsizeiptr>(model.indices.size() * sizeof(std::uint32_t)),
                  model.indices.data(), GL_STATIC_DRAW);
 
-    renderer.showcaseVertexBuffers.assign(showcaseCars.size(), 0);
-    renderer.showcaseIndexBuffers.assign(showcaseCars.size(), 0);
-    for (std::size_t i = 0; i < showcaseCars.size(); ++i) {
-        const ModelAsset& displayCar = showcaseCars[i];
-        if (displayCar.vertices.empty() || displayCar.indices.empty()) continue;
-
-        glGenBuffers(1, &renderer.showcaseVertexBuffers[i]);
-        glBindBuffer(GL_ARRAY_BUFFER, renderer.showcaseVertexBuffers[i]);
-        glBufferData(GL_ARRAY_BUFFER,
-                     static_cast<GLsizeiptr>(
-                         displayCar.vertices.size() * sizeof(ModelVertex)),
-                     displayCar.vertices.data(), GL_STATIC_DRAW);
-
-        glGenBuffers(1, &renderer.showcaseIndexBuffers[i]);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, renderer.showcaseIndexBuffers[i]);
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER,
-                     static_cast<GLsizeiptr>(
-                         displayCar.indices.size() * sizeof(std::uint32_t)),
-                     displayCar.indices.data(), GL_STATIC_DRAW);
-    }
-
-    if (model.hasTexture && model.textureWidth > 0 && model.textureHeight > 0 &&
+remove showcase GPU upload    if (model.hasTexture && model.textureWidth > 0 && model.textureHeight > 0 &&
         !model.textureRgba.empty()) {
         glGenTextures(1, &renderer.texture);
         glBindTexture(GL_TEXTURE_2D, renderer.texture);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA,
@@ -418,9 +424,8 @@ void drawModelGeometry(const ModelAsset& model, GLuint vertexBuffer,
 }
 
 void drawFrame(EglState& egl, RendererState& renderer,
-               const ModelAsset& car,
-               const std::vector<ModelAsset>& showcaseCars,
-               const VehicleState& vehicle) {
+               const ModelAsset& car, const VehicleState& vehicle,
+               EngineState& engine) {
     EGLint width = 0;
     EGLint height = 0;
     eglQuerySurface(egl.display, egl.surface, EGL_WIDTH, &width);
@@ -432,21 +437,29 @@ void drawFrame(EglState& egl, RendererState& renderer,
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     if (!renderer.ready) return;
 
+    // Fixed-angle elevated follow camera: a compact 2.5D city-racer view.
     const float forwardX = std::sin(vehicle.yaw);
     const float forwardZ = std::cos(vehicle.yaw);
-    const Vec3 eye{
-        vehicle.x - forwardX * 7.2f,
-        4.0f,
-        vehicle.z - forwardZ * 7.2f
-    };
+    const float desiredCameraX = vehicle.x - forwardX * 3.1f;
+    const float desiredCameraZ = vehicle.z - forwardZ * 3.1f - 2.0f;
+    if (!engine.cameraInitialized) {
+        engine.cameraX = desiredCameraX;
+        engine.cameraZ = desiredCameraZ;
+        engine.cameraInitialized = true;
+    }
+    const float cameraFollow = 1.0f - std::exp(-5.5f / 60.0f);
+    engine.cameraX += (desiredCameraX - engine.cameraX) * cameraFollow;
+    engine.cameraY += (14.5f - engine.cameraY) * cameraFollow;
+    engine.cameraZ += (desiredCameraZ - engine.cameraZ) * cameraFollow;
+    const Vec3 eye{engine.cameraX, engine.cameraY, engine.cameraZ};
     const Vec3 target{
-        vehicle.x + forwardX * 1.2f,
-        0.52f,
-        vehicle.z + forwardZ * 1.2f
+        vehicle.x + forwardX * 1.5f,
+        0.0f,
+        vehicle.z + forwardZ * 1.5f
     };
     const Vec3 up{0.0f, 1.0f, 0.0f};
     float projection[16], view[16], viewProjection[16];
-    mat4Perspective(52.0f * kPi / 180.0f,
+    mat4Perspective(43.0f * kPi / 180.0f,
                     static_cast<float>(width) / static_cast<float>(height),
                     0.1f, 180.0f, projection);
     mat4LookAt(eye, target, up, view);
@@ -458,7 +471,7 @@ void drawFrame(EglState& egl, RendererState& renderer,
     glUniform1i(renderer.samplerLocation, 0);
     glActiveTexture(GL_TEXTURE0);
 
-    // A simple asphalt pad keeps the first playable test scene grounded.
+    // Clean white floor: subtle procedural grid keeps spatial depth readable.
     glBindBuffer(GL_ARRAY_BUFFER, renderer.groundVertexBuffer);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, renderer.groundIndexBuffer);
     bindVertexLayout();
@@ -480,24 +493,7 @@ void drawFrame(EglState& egl, RendererState& renderer,
     drawModelGeometry(car, renderer.vertexBuffer, renderer.indexBuffer,
                       carTransform, renderer);
 
-    // Display the remaining Kenney vehicles in two showroom lanes.
-    const float columnPositions[4] = {-14.0f, -7.0f, 7.0f, 14.0f};
-    for (std::size_t i = 0; i < showcaseCars.size(); ++i) {
-        if (i >= renderer.showcaseVertexBuffers.size() ||
-            i >= renderer.showcaseIndexBuffers.size()) {
-            break;
-        }
-        const float x = columnPositions[i % 4];
-        const float z = 12.0f + static_cast<float>(i / 4) * 10.5f;
-        float displayTranslation[16], displayRotation[16], displayTransform[16];
-        mat4Translation(x, 0.0f, z, displayTranslation);
-        mat4RotationY(0.0f, displayRotation);
-        mat4Multiply(displayTranslation, displayRotation, displayTransform);
-        drawModelGeometry(showcaseCars[i],
-                          renderer.showcaseVertexBuffers[i],
-                          renderer.showcaseIndexBuffers[i],
-                          displayTransform, renderer);
-    }
+    // One vehicle only: the remaining models are selectable from the menu.
 }
 
 void updateVehicle(EngineState& engine, float deltaSeconds) {
@@ -521,8 +517,9 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
 
     const float steeringAngle = steering * 0.52f;
     const float handbrakeYawBoost = handbrake > 0.5f ? 1.45f : 1.0f;
+    // Model forward-axis correction: positive left input now produces a left turn.
     const float yawRate =
-        (car.speed / 2.75f) * std::tan(steeringAngle) * handbrakeYawBoost;
+        -(car.speed / 2.75f) * std::tan(steeringAngle) * handbrakeYawBoost;
     car.yaw += yawRate * dt;
 
     const float speedFactor = std::min(1.0f, car.speed / 8.0f);
@@ -689,48 +686,16 @@ extern "C" void android_main(android_app* app) {
     AAssetManager* assets =
         app->activity != nullptr ? app->activity->assetManager : nullptr;
     writeStartupStage("native: model loading started");
+    engine.selectedCarIndex = std::max(0, std::min(
+        static_cast<int>(kCarModelNames.size()) - 1,
+        gSelectedCarIndex.load(std::memory_order_relaxed)));
+    const std::string initialCarPath = carAssetPath(engine.selectedCarIndex);
     const bool modelLoaded =
-        loadGlbModel(assets, "models/cars/hatchback-sports.glb", engine.playerCar);
-    static const std::array<const char*, 24> showcasePaths = {
-        "models/cars/ambulance.glb",
-        "models/cars/delivery-flat.glb",
-        "models/cars/delivery.glb",
-        "models/cars/firetruck.glb",
-        "models/cars/garbage-truck.glb",
-        "models/cars/kart-oobi.glb",
-        "models/cars/kart-oodi.glb",
-        "models/cars/kart-ooli.glb",
-        "models/cars/kart-oopi.glb",
-        "models/cars/kart-oozi.glb",
-        "models/cars/police.glb",
-        "models/cars/race-future.glb",
-        "models/cars/race.glb",
-        "models/cars/sedan-sports.glb",
-        "models/cars/sedan.glb",
-        "models/cars/suv-luxury.glb",
-        "models/cars/suv.glb",
-        "models/cars/taxi.glb",
-        "models/cars/tractor-police.glb",
-        "models/cars/tractor-shovel.glb",
-        "models/cars/tractor.glb",
-        "models/cars/truck-flat.glb",
-        "models/cars/truck.glb",
-        "models/cars/van.glb"
-    };
-    engine.showcaseCars.reserve(showcasePaths.size());
-    int loadedShowcaseCars = 0;
-    for (const char* modelPath : showcasePaths) {
-        ModelAsset displayCar;
-        if (loadGlbModel(assets, modelPath, displayCar)) {
-            engine.showcaseCars.push_back(std::move(displayCar));
-            ++loadedShowcaseCars;
-        } else {
-            LOGW("Showroom vehicle could not be loaded: %s", modelPath);
-        }
-    }
+        loadGlbModel(assets, initialCarPath.c_str(), engine.playerCar);
+    if (!modelLoaded) makeFallbackVehicle(engine.playerCar);
     writeStartupStage(modelLoaded
-        ? "native: player model and showroom models loaded"
-        : "native: player model fallback; showroom loading attempted");
+        ? "native: selected vehicle loaded"
+        : "native: selected vehicle fallback loaded");
 
     writeStartupStage("native: audio asset loading started");
     AudioAssetMap audioMap;
@@ -791,14 +756,13 @@ extern "C" void android_main(android_app* app) {
     const bool audioOutputStarted = engine.audio.start();
     writeStartupStage("native: audio initialization completed");
 
-    LOGI("Asset startup: model=%s vertices=%zu parts=%zu texture=%s (%dx%d), showroom=%d/24, engine=%d/6, skid=%s, menu=%s, drift=%s, race_cues=%d/6, sfx_bank=%s, oboe=%s",
-         modelLoaded ? "Kenney hatchback-sports GLB" : "primitive fallback",
+    LOGI("Asset startup: vehicle=%s vertices=%zu parts=%zu texture=%s (%dx%d), engine=%d/6, skid=%s, menu=%s, drift=%s, race_cues=%d/6, sfx_bank=%s, oboe=%s",
+         kCarModelNames[engine.selectedCarIndex],
          engine.playerCar.vertices.size(),
          engine.playerCar.parts.size(),
          engine.playerCar.hasTexture ? "loaded" : "fallback",
          engine.playerCar.textureWidth,
          engine.playerCar.textureHeight,
-         loadedShowcaseCars,
          loadedEngineLayers,
          skidLoaded ? "ready" : "silent",
          menuMusicStarted ? "streaming" : "silent",
@@ -830,8 +794,7 @@ extern "C" void android_main(android_app* app) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(150));
                 continue;
             }
-            if (!initializeRenderer(engine.playerCar, engine.showcaseCars,
-                                    engine.renderer)) {
+            if (!initializeRenderer(engine.playerCar, engine.renderer)) {
                 writeStartupStage("native: shader or renderer initialization failed");
                 LOGE("Vehicle renderer initialization failed; clear-only fallback active");
             }
@@ -843,7 +806,7 @@ extern "C" void android_main(android_app* app) {
         previousFrame = now;
         updateVehicle(engine, deltaSeconds);
         drawFrame(engine.egl, engine.renderer, engine.playerCar,
-                  engine.showcaseCars, engine.vehicle);
+                  engine.vehicle, engine);
 
         if (!eglSwapBuffers(engine.egl.display, engine.egl.surface)) {
             const EGLint error = eglGetError();
