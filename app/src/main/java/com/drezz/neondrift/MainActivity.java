@@ -70,25 +70,7 @@ public final class MainActivity extends GameActivity {
                 handbrakePressed ? 1.0f : 0.0f);
     }
 
-    private String findControlImage(String... hints) {
-        try (InputStream stream = getAssets().open("ui/mobile_controls_manifest.txt");
-             BufferedReader reader = new BufferedReader(new InputStreamReader(stream))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                String lower = line.toLowerCase(Locale.ROOT);
-                if (!(lower.endsWith(".png") || lower.endsWith(".webp")
-                        || lower.endsWith(".jpg") || lower.endsWith(".jpeg"))) continue;
-                for (String hint : hints) {
-                    if (lower.contains(hint)) return "ui/mobile_controls/" + line;
-                }
-            }
-        } catch (Exception ignored) {
-            // The transparent/drawn control remains usable when the pack is unavailable.
-        }
-        return null;
-    }
-
-    private TextView makeControl(String label, String description, String imagePath) {
+    private TextView makeControl(String label, String description, String spriteFile) {
         TextView button = new TextView(this);
         button.setText(label);
         button.setTextColor(Color.WHITE);
@@ -107,28 +89,33 @@ public final class MainActivity extends GameActivity {
         background.setStroke(dp(2), Color.argb(220, 104, 194, 255));
         button.setBackground(background);
 
-        if (imagePath != null) {
-            try (InputStream input = getAssets().open(imagePath)) {
+        if (spriteFile != null) {
+            String spritePath = "ui/mobile_controls/Sprites/Style F/Default/" + spriteFile;
+            try (InputStream input = getAssets().open(spritePath)) {
                 Bitmap bitmap = BitmapFactory.decodeStream(input);
                 if (bitmap != null) {
-                    BitmapDrawable icon = new BitmapDrawable(getResources(), bitmap);
+                    int iconSize = dp(42);
+                    Bitmap scaled = Bitmap.createScaledBitmap(
+                            bitmap, iconSize, iconSize, true);
+                    if (scaled != bitmap) bitmap.recycle();
+                    BitmapDrawable icon = new BitmapDrawable(getResources(), scaled);
                     icon.setFilterBitmap(true);
                     button.setCompoundDrawablesWithIntrinsicBounds(null, icon, null, null);
-                    button.setCompoundDrawablePadding(dp(2));
-                    button.setTextSize(10.0f);
+                    button.setCompoundDrawablePadding(dp(1));
+                    button.setTextSize(9.0f);
                 }
             } catch (Exception ignored) {
-                // Keep the labeled fallback control.
+                // Keep the labeled fallback control if the source sprite is unavailable.
             }
         }
         return button;
     }
 
     private void addTouchButton(FrameLayout decor, String label, String description,
-                                String[] hints, int gravity, int left, int top,
+                                String spriteFile, int gravity, int left, int top,
                                 int right, int bottom, Runnable setPressed,
                                 Runnable clearPressed) {
-        TextView button = makeControl(label, description, findControlImage(hints));
+        TextView button = makeControl(label, description, spriteFile);
         FrameLayout.LayoutParams layout = new FrameLayout.LayoutParams(dp(72), dp(72), gravity);
         layout.setMargins(dp(left), dp(top), dp(right), dp(bottom));
         decor.addView(button, layout);
@@ -159,19 +146,19 @@ public final class MainActivity extends GameActivity {
         FrameLayout decor = (FrameLayout) root;
 
         addTouchButton(decor, "◀", "Steer left",
-                new String[]{"steer-left", "arrow-left", "left"}, Gravity.BOTTOM | Gravity.START,
+                "direction_left.png", Gravity.BOTTOM | Gravity.START,
                 22, 0, 0, 24, () -> leftPressed = true, () -> leftPressed = false);
         addTouchButton(decor, "▶", "Steer right",
-                new String[]{"steer-right", "arrow-right", "right"}, Gravity.BOTTOM | Gravity.START,
+                "direction_right.png", Gravity.BOTTOM | Gravity.START,
                 102, 0, 0, 24, () -> rightPressed = true, () -> rightPressed = false);
         addTouchButton(decor, "GAS", "Accelerate",
-                new String[]{"accelerate", "accelerator", "throttle", "gas"}, Gravity.BOTTOM | Gravity.END,
+                "button_circle.png", Gravity.BOTTOM | Gravity.END,
                 0, 0, 22, 24, () -> throttlePressed = true, () -> throttlePressed = false);
         addTouchButton(decor, "BRK", "Brake",
-                new String[]{"brake", "stop"}, Gravity.BOTTOM | Gravity.END,
+                "button_square.png", Gravity.BOTTOM | Gravity.END,
                 0, 0, 102, 24, () -> brakePressed = true, () -> brakePressed = false);
         addTouchButton(decor, "DRIFT", "Handbrake and drift",
-                new String[]{"handbrake", "drift", "hand-brake"}, Gravity.BOTTOM | Gravity.END,
+                "button_hexagon.png", Gravity.BOTTOM | Gravity.END,
                 0, 0, 62, 106, () -> handbrakePressed = true, () -> handbrakePressed = false);
     }
 
