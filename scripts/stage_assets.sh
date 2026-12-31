@@ -221,36 +221,45 @@ if [[ -s "$ASSET_PACK" ]]; then
     echo "Inspecting nested map asset pack: $ASSET_PACK"
     unzip -tq "$ASSET_PACK"
     MAP_TMP="$(mktemp -d)"
-    mapfile -t NESTED_MAP_ARCHIVES < <(unzip -Z1 "$ASSET_PACK" | LC_ALL=C sort | grep -iE '\\.zip
- || true)
-    printf 'assetpack.zip (%s bytes)\\n' "$(stat -c '%s' "$ASSET_PACK")" | tee -a "$MAP_PACK_INVENTORY"
-    for archive_index in "${!NESTED_MAP_ARCHIVES[@]}"; do
-        nested_entry="${NESTED_MAP_ARCHIVES[$archive_index]}"
-        nested_file="$MAP_TMP/nested-$archive_index.zip"
-        unzip -p "$ASSET_PACK" "$nested_entry" > "$nested_file"
-        unzip -tq "$nested_file"
-        nested_entries="$(unzip -Z1 "$nested_file" | LC_ALL=C sort)"
-        glb_count="$(grep -icE '\\.glb
- <<< "$nested_entries" || true)"
-        texture_count="$(grep -icE '\\.(png|jpe?g|webp)
- <<< "$nested_entries" || true)"
-        printf '\\n[%s] GLB=%s textures=%s\\n' "$nested_entry" "$glb_count" "$texture_count" | tee -a "$MAP_PACK_INVENTORY"
-        while IFS= read -r nested_asset; do
-            [[ -n "$nested_asset" ]] || continue
-            lower_asset="${nested_asset,,}"
-            case "$lower_asset" in
-                *.glb|*.gltf|*.png|*.jpg|*.jpeg|*.webp)
-                    printf '%s\\n' "$nested_asset" >> "$MAP_PACK_INVENTORY"
-                    ;;
-            esac
-        done <<< "$nested_entries"
+    mapfile -t PACK_ENTRIES < <(unzip -Z1 "$ASSET_PACK" | LC_ALL=C sort)
+    printf "assetpack.zip (%s bytes)\n" "$(stat -c "%s" "$ASSET_PACK")" | tee -a "$MAP_PACK_INVENTORY"
+    archive_index=0
+    for nested_entry in "${PACK_ENTRIES[@]}"; do
+        nested_lower="${nested_entry,,}"
+        case "$nested_lower" in
+            *.zip)
+                nested_file="$MAP_TMP/nested-$archive_index.zip"
+                unzip -p "$ASSET_PACK" "$nested_entry" > "$nested_file"
+                unzip -tq "$nested_file"
+                nested_entries="$(unzip -Z1 "$nested_file" | LC_ALL=C sort)"
+                glb_count=0
+                texture_count=0
+                printf "\n[%s]\n" "$nested_entry" | tee -a "$MAP_PACK_INVENTORY"
+                while IFS= read -r nested_asset; do
+                    [[ -n "$nested_asset" ]] || continue
+                    lower_asset="${nested_asset,,}"
+                    case "$lower_asset" in
+                        *.glb|*.gltf)
+                            glb_count=$((glb_count + 1))
+                            printf "GLB  %s\n" "$nested_asset" >> "$MAP_PACK_INVENTORY"
+                            ;;
+                        *.png|*.jpg|*.jpeg|*.webp)
+                            texture_count=$((texture_count + 1))
+                            printf "TEX  %s\n" "$nested_asset" >> "$MAP_PACK_INVENTORY"
+                            ;;
+                    esac
+                done <<< "$nested_entries"
+                printf "Counts: GLB=%s textures=%s\n" "$glb_count" "$texture_count" | tee -a "$MAP_PACK_INVENTORY"
+                archive_index=$((archive_index + 1))
+                ;;
+        esac
     done
     rm -rf "$MAP_TMP"
     echo "--- Map kit inventory (first 220 lines) ---"
-    sed -n '1,220p' "$MAP_PACK_INVENTORY"
+    sed -n "1,220p" "$MAP_PACK_INVENTORY"
 else
     echo "::warning::assetpack.zip missing; map selection will use procedural fallbacks."
-    printf 'assetpack.zip missing\\n' > "$MAP_PACK_INVENTORY"
+    printf "assetpack.zip missing\n" > "$MAP_PACK_INVENTORY"
 fi
 
 echo "Asset staging complete."
