@@ -211,4 +211,46 @@ else
     printf 'Race event archive missing; all cues silent.\n' > "$RACE_MANIFEST"
 fi
 
+
+# Inventory the nested City Kit archives without extracting the full commercial packs.
+# The next map-staging milestone will select only the GLBs/textures used in-game.
+ASSET_PACK="$ROOT/assetpack.zip"
+MAP_PACK_INVENTORY="$ANDROID_ASSETS/map_pack_inventory.txt"
+: > "$MAP_PACK_INVENTORY"
+if [[ -s "$ASSET_PACK" ]]; then
+    echo "Inspecting nested map asset pack: $ASSET_PACK"
+    unzip -tq "$ASSET_PACK"
+    MAP_TMP="$(mktemp -d)"
+    mapfile -t NESTED_MAP_ARCHIVES < <(unzip -Z1 "$ASSET_PACK" | LC_ALL=C sort | grep -iE '\\.zip
+ || true)
+    printf 'assetpack.zip (%s bytes)\\n' "$(stat -c '%s' "$ASSET_PACK")" | tee -a "$MAP_PACK_INVENTORY"
+    for archive_index in "${!NESTED_MAP_ARCHIVES[@]}"; do
+        nested_entry="${NESTED_MAP_ARCHIVES[$archive_index]}"
+        nested_file="$MAP_TMP/nested-$archive_index.zip"
+        unzip -p "$ASSET_PACK" "$nested_entry" > "$nested_file"
+        unzip -tq "$nested_file"
+        nested_entries="$(unzip -Z1 "$nested_file" | LC_ALL=C sort)"
+        glb_count="$(grep -icE '\\.glb
+ <<< "$nested_entries" || true)"
+        texture_count="$(grep -icE '\\.(png|jpe?g|webp)
+ <<< "$nested_entries" || true)"
+        printf '\\n[%s] GLB=%s textures=%s\\n' "$nested_entry" "$glb_count" "$texture_count" | tee -a "$MAP_PACK_INVENTORY"
+        while IFS= read -r nested_asset; do
+            [[ -n "$nested_asset" ]] || continue
+            lower_asset="${nested_asset,,}"
+            case "$lower_asset" in
+                *.glb|*.gltf|*.png|*.jpg|*.jpeg|*.webp)
+                    printf '%s\\n' "$nested_asset" >> "$MAP_PACK_INVENTORY"
+                    ;;
+            esac
+        done <<< "$nested_entries"
+    done
+    rm -rf "$MAP_TMP"
+    echo "--- Map kit inventory (first 220 lines) ---"
+    sed -n '1,220p' "$MAP_PACK_INVENTORY"
+else
+    echo "::warning::assetpack.zip missing; map selection will use procedural fallbacks."
+    printf 'assetpack.zip missing\\n' > "$MAP_PACK_INVENTORY"
+fi
+
 echo "Asset staging complete."

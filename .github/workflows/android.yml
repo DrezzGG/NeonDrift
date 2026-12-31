@@ -143,5 +143,6 @@ jobs:
             app/src/main/assets/models/car_models_manifest.txt
             app/src/main/assets/models/cars/*.glb
             app/src/main/assets/models/cars/Textures/colormap.png
+            app/src/main/assets/map_pack_inventory.txt
           if-no-files-found: error
           retention-days: 14

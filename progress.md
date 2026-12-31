@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-31
 Working branch: `audio`
-Verified HEAD at last update: `043b9edfde935ca7e20cb71662faf930bad112bc`
+Verified HEAD at last update: `d9b00c0907ef47cfef3032bde1f5ad2db906517a`
 
 ## Current scope
 
@@ -59,10 +59,12 @@ This branch is moving from the asset/audio staging foundation to a small playabl
 - [x] Connect rear-wheel skid strips continuously between consecutive wheel contact samples; use the same points for drift smoke.
 - [x] Add light collision sparks and improve smoke particle size/lifetime.
 - [x] Fix vehicle-picker nested scrolling.
-- [ ] Confirm build on both ABIs; device handling and visual tuning still require Android hardware.
+- [x] Android CI run #88 passes for the Stage 1 handling/effects revision on the current branch.
+- [ ] Device handling, camera feel, and visual tuning still require Android hardware.
 
 ### Stage 2: map set and collision
-- [ ] Extract and stage selected GLB/texture assets from root assetpack.zip (City Kit Commercial, Industrial, Roads, and Suburban).
+- [ ] Inventory nested archives in root assetpack.zip and identify suitable GLBs/textures without bundling unused kit content.
+- [ ] Extract and stage only selected GLB/texture assets from City Kit Commercial, Industrial, Roads, and Suburban.
 - [ ] Add map selection for Infinity Flat Sandbox, Race Map, and Infinity Procedural Sandbox.
 - [ ] Build a city free-roam scene plus a circuit and drift-parking layout from the available kits; add map-aware collision for road edges and props.
 - [ ] Keep race-map collision tied to actual road triangles, not rectangular import bounds.
@@ -83,3 +85,13 @@ Asset inventory:
 - assetpack.zip is present at repository root and contains four nested archives: City Kit Commercial 2.1, Industrial 2.0, Roads, and Suburban 2.0.
 - Roads GLBs include road straights/curves/intersections, construction barriers and cones, traffic-light objects, and street-light fixtures. City Kit GLBs include commercial/industrial/suburban buildings.
 - The archive does not contain a ready-made finished city or drift-parking map; these layouts must be composed from the kit pieces and procedural road/ground geometry.
+
+
+## Continuation update — 2026-12-31
+
+- Branch head before this update: `d9b00c0907ef47cfef3032bde1f5ad2db906517a`.
+- GitHub Actions run #88 is green; both Android ABI builds and the repository's APK asset checks passed.
+- Stage 1 implementation is already present in this branch; do not replace it when continuing.
+- This commit adds a deterministic CI inventory for nested archives in `assetpack.zip`. It records GLB and texture paths so the next map stage can select a small, deliberate runtime asset set instead of copying all commercial kit files into the APK.
+- Device-level validation remains outstanding.
+
