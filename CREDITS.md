@@ -31,6 +31,12 @@ These files are currently stored at the repository root, and their extensions ar
 | cgltf | v1.15, commit 360db1a95480fe102ae9c69b27c5d101167ff5ba | https://github.com/jkuhlmann/cgltf | MIT License. The copyright and license notice are retained in app/src/main/cpp/third_party/cgltf.h. |
 | stb_vorbis | v1.25, commit 033efa1bcb750136ac98e997d53833b758e0089b | https://github.com/nothings/stb | Dual-licensed under MIT or Public Domain (Unlicense); this project relies on the Public Domain option. The license notice is retained in app/src/main/cpp/third_party/stb_vorbis.c. |
 
+
+| Component | Pinned version | Source | License |
+|---|---|---|---|
+| AndroidX Games Activity | 4.4.2 | https://developer.android.com/games/agdk/game-activity and https://github.com/androidx/androidx | Apache License 2.0 |
+| Oboe | 1.11.2 | https://github.com/google/oboe | Apache License 2.0 |
+
 ## License checklist
 
 - Keep this file in the repository when redistributing NeonDrift.
