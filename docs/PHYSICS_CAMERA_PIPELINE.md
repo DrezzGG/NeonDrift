@@ -83,7 +83,7 @@ The white arena has one player car, a flat floor, tire marks, and GPU smoke. The
 - Body roll and drift camera roll are tied to slip rather than rotating the whole vehicle to face its velocity.
 - Rear-wheel contact points are taken from selected GLB wheel nodes when available; skid marks link consecutive contact samples as continuous strips. Smoke uses the same rear-wheel emit points, and collision impacts add a small spark particle type.
 - The picker now prevents its inner vehicle list from losing vertical swipe gestures to the modal panel's parent scroll view.
-- GPU smoke and sparks remain a 128-particle GLES path with CPU fallback; this is a lightweight effect, not ray-marched volumetric smoke.
+- Drift smoke, tire dust, and collision sparks use a 256-particle typed GLES path with a matching CPU fallback. Layered soft sprites add depth to the smoke plume without ray-marching; this remains a mobile-friendly approximation, not true volumetric rendering.
 
 
 ## Stage 2A — map asset pipeline

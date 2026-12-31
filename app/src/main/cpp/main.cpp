@@ -112,12 +112,14 @@ struct VehicleState {
     std::array<float, 4> wheelSpin{};
 };
 
-constexpr std::size_t kParticleCount = 128;
+constexpr std::size_t kParticleCount = 256;
 constexpr std::size_t kSkidMarkCount = 1024;
 
 struct GpuParticle {
     float positionLife[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     float velocitySize[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    // x = effect type (0 smoke, 1 spark, 2 tire dust), y = stable visual variation.
+    float effectData[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 struct SkidMark {
@@ -687,16 +689,22 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
         static const char* computeSource = R"(
             #version 310 es
             layout(local_size_x = 64) in;
-            struct Particle { vec4 positionLife; vec4 velocitySize; };
+            struct Particle { vec4 positionLife; vec4 velocitySize; vec4 effectData; };
             layout(std430, binding = 0) buffer ParticleBuffer { Particle particles[]; };
             uniform float uDeltaSeconds;
             void main() {
                 uint i = gl_GlobalInvocationID.x;
-                if (i >= 128u) return;
+                if (i >= 256u) return;
                 if (particles[i].positionLife.w <= 0.0) return;
                 float dt = clamp(uDeltaSeconds, 0.0, 0.05);
+                float kind = particles[i].effectData.x;
+                float gravity = kind > 0.5 && kind < 1.5 ? -2.6 :
+                                (kind > 1.5 ? -0.15 : 0.42);
+                float airDrag = kind > 0.5 && kind < 1.5 ? 0.08 :
+                                (kind > 1.5 ? 1.15 : 0.78);
                 particles[i].positionLife.xyz += particles[i].velocitySize.xyz * dt;
-                particles[i].velocitySize.y += 0.28 * dt;
+                particles[i].velocitySize.xz *= exp(-airDrag * dt);
+                particles[i].velocitySize.y += gravity * dt;
                 particles[i].positionLife.w -= dt;
             }
         )";
@@ -722,33 +730,52 @@ bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
         #version 300 es
         layout(location=0) in vec4 aPositionLife;
         layout(location=1) in vec4 aVelocitySize;
+        layout(location=2) in vec4 aEffectData;
         uniform mat4 uViewProjection;
         out float vLife;
-        out float vSpark;
+        out float vType;
+        out float vSeed;
         void main() {
             gl_Position = uViewProjection * vec4(aPositionLife.xyz, 1.0);
-            gl_PointSize = clamp(abs(aVelocitySize.w), 2.0, 24.0);
+            gl_PointSize = clamp(aVelocitySize.w, 2.0, 24.0);
             vLife = clamp(aPositionLife.w, 0.0, 1.0);
-            vSpark = aVelocitySize.w < 0.0 ? 1.0 : 0.0;
+            vType = aEffectData.x;
+            vSeed = aEffectData.y;
         }
     )";
     static const char* particleFragment = R"(
         #version 300 es
         precision mediump float;
         in float vLife;
-        in float vSpark;
+        in float vType;
+        in float vSeed;
         out vec4 outColor;
         void main() {
-            float radius = length(gl_PointCoord - vec2(0.5));
-            float softDisc = 1.0 - smoothstep(0.08, 0.50, radius);
-            float cloud = exp(-radius * radius * 15.0);
-            float life = clamp(vLife * 1.7, 0.0, 1.0);
-            if (vSpark > 0.5) {
-                float streak = 1.0 - smoothstep(0.08, 0.46, radius);
-                outColor = vec4(1.0, 0.58, 0.20, streak * life * 0.82);
+            vec2 point = gl_PointCoord - vec2(0.5);
+            float lifeFade = smoothstep(0.0, 0.12, vLife) *
+                             clamp(vLife * 1.35, 0.0, 1.0);
+            if (vType > 0.5 && vType < 1.5) {
+                vec2 sparkPoint = vec2(point.x * 1.55, point.y * 0.72);
+                float streak = 1.0 - smoothstep(0.035, 0.48, length(sparkPoint));
+                outColor = vec4(1.0, 0.56 + 0.12 * vSeed, 0.16,
+                                streak * lifeFade * 0.88);
+            } else if (vType > 1.5) {
+                float ripple = sin(point.x * 18.0 + vSeed * 6.28318) *
+                               cos(point.y * 14.0 + vSeed * 4.1) * 0.035;
+                float edge = length(point) + ripple;
+                float dust = 1.0 - smoothstep(0.12, 0.52, edge);
+                float alpha = dust * lifeFade * 0.20;
+                outColor = vec4(0.63, 0.55, 0.42, alpha);
             } else {
-                float alpha = softDisc * cloud * life * 0.36;
-                outColor = vec4(0.52, 0.55, 0.58, alpha);
+                // Irregular overlapping soft sprites suggest a thicker plume without
+                // expensive ray-marching or geometry-shader work on mobile GPUs.
+                float ripple = sin(point.x * 17.0 + vSeed * 6.28318) *
+                               cos(point.y * 13.0 - vSeed * 3.7) * 0.045;
+                float edge = length(point) + ripple;
+                float shell = 1.0 - smoothstep(0.16, 0.54, edge);
+                float core = exp(-edge * edge * 10.5);
+                float alpha = (shell * 0.18 + core * 0.055) * lifeFade;
+                outColor = vec4(0.54, 0.57, 0.60, alpha);
             }
         }
     )";
@@ -1402,6 +1429,9 @@ void drawFrame(EglState& egl, RendererState& renderer,
         glEnableVertexAttribArray(1);
         glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(GpuParticle),
                               reinterpret_cast<const void*>(offsetof(GpuParticle, velocitySize)));
+        glEnableVertexAttribArray(2);
+        glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(GpuParticle),
+                              reinterpret_cast<const void*>(offsetof(GpuParticle, effectData)));
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_FALSE);
@@ -1716,7 +1746,7 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
 
     auto emitParticle = [&engine](float x, float y, float z,
                                   float vx, float vy, float vz,
-                                  float life, float size, bool spark) {
+                                  float life, float size, int effectType, float seed) {
         const std::size_t index = engine.nextParticle;
         GpuParticle& particle = engine.particles[index];
         particle.positionLife[0] = x;
@@ -1726,42 +1756,77 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
         particle.velocitySize[0] = vx;
         particle.velocitySize[1] = vy;
         particle.velocitySize[2] = vz;
-        particle.velocitySize[3] = spark ? -size : size;
+        particle.velocitySize[3] = size;
+        particle.effectData[0] = static_cast<float>(effectType);
+        particle.effectData[1] = seed;
+        particle.effectData[2] = 0.0f;
+        particle.effectData[3] = 0.0f;
         engine.particleDirty[index] = true;
         engine.nextParticle = (index + 1) % kParticleCount;
     };
 
     engine.particleEmitTimer += dt;
-    if (makingMarks && engine.particleEmitTimer >= 0.032f) {
+    if (makingMarks && engine.particleEmitTimer >= 0.040f) {
         engine.particleEmitTimer = 0.0f;
         for (int side = 0; side < 2; ++side) {
-            const float kick = (side == 0 ? -1.0f : 1.0f) *
-                               (0.16f + driftRatio * 0.28f);
-            emitParticle(wheelX[side], 0.22f, wheelZ[side],
-                -car.velocityX * 0.035f + std::cos(car.yaw) * kick,
-                0.36f + driftRatio * 0.20f,
-                -car.velocityZ * 0.035f - std::sin(car.yaw) * kick,
-                1.10f, 10.0f + static_cast<float>(engine.nextParticle % 6), false);
+            const float sign = side == 0 ? -1.0f : 1.0f;
+            const float kick = sign * (0.14f + driftRatio * 0.30f);
+            const float seedBase = static_cast<float>(
+                (engine.nextParticle * 37u + static_cast<std::size_t>(side) * 19u) % 100u) /
+                100.0f;
+            // Two slightly offset puffs per rear wheel create depth when their soft
+            // sprites overlap, while keeping the emitter anchored to the tire contact.
+            for (int layer = 0; layer < 2; ++layer) {
+                const float layerOffset = static_cast<float>(layer) * 0.12f;
+                const float spread = sign * (0.035f + layerOffset * 0.35f);
+                emitParticle(wheelX[side] + std::cos(car.yaw) * spread,
+                    0.16f + layerOffset, wheelZ[side] - std::sin(car.yaw) * spread,
+                    -car.velocityX * 0.035f + std::cos(car.yaw) * kick,
+                    0.30f + driftRatio * 0.18f + layerOffset * 0.45f,
+                    -car.velocityZ * 0.035f - std::sin(car.yaw) * kick,
+                    1.18f + layerOffset,
+                    10.5f + static_cast<float>(layer) * 3.2f +
+                        static_cast<float>((engine.nextParticle + 3u) % 4u),
+                    0, seedBase + static_cast<float>(layer) * 0.17f);
+            }
+            emitParticle(wheelX[side], 0.08f, wheelZ[side],
+                -car.velocityX * 0.018f + std::cos(car.yaw) * kick * 0.55f,
+                0.12f + driftRatio * 0.08f,
+                -car.velocityZ * 0.018f - std::sin(car.yaw) * kick * 0.55f,
+                0.62f, 5.5f + static_cast<float>(engine.nextParticle % 3u),
+                2, seedBase);
         }
     }
     if ((boundaryCollision || trafficCollision) && velocityMagnitude > 2.0f) {
         for (int i = 0; i < 4; ++i) {
             const float side = (i & 1) == 0 ? -1.0f : 1.0f;
+            const float seed = static_cast<float>(
+                (engine.nextParticle * 29u + static_cast<std::size_t>(i) * 13u) % 100u) /
+                100.0f;
             emitParticle(car.x, 0.28f, car.z,
                 side * (0.8f + static_cast<float>(i) * 0.22f),
                 1.0f + static_cast<float>(i % 3) * 0.35f,
                 (i < 2 ? -1.0f : 1.0f) * 0.9f,
-                0.34f, 7.0f + static_cast<float>(i), true);
+                0.34f, 7.0f + static_cast<float>(i),
+                1, seed);
         }
     }
 
     if (!engine.renderer.computeParticles) {
         for (GpuParticle& particle : engine.particles) {
             if (particle.positionLife[3] <= 0.0f) continue;
+            const float kind = particle.effectData[0];
+            const float gravity = kind > 0.5f && kind < 1.5f ? -2.6f :
+                                  (kind > 1.5f ? -0.15f : 0.42f);
+            const float airDrag = kind > 0.5f && kind < 1.5f ? 0.08f :
+                                  (kind > 1.5f ? 1.15f : 0.78f);
             particle.positionLife[0] += particle.velocitySize[0] * dt;
             particle.positionLife[1] += particle.velocitySize[1] * dt;
             particle.positionLife[2] += particle.velocitySize[2] * dt;
-            particle.velocitySize[1] += 0.28f * dt;
+            const float drag = std::exp(-airDrag * dt);
+            particle.velocitySize[0] *= drag;
+            particle.velocitySize[2] *= drag;
+            particle.velocitySize[1] += gravity * dt;
             particle.positionLife[3] -= dt;
         }
     }

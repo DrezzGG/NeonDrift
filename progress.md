@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-31
 Working branch: `audio`
-Verified HEAD at last update: `d9b00c0907ef47cfef3032bde1f5ad2db906517a`
+Base HEAD for this effect update: `fc2bfa1b5be3a1926538ec69cfd45fde9c62d63d`
 
 ## Current scope
 
@@ -62,9 +62,12 @@ This branch is moving from the asset/audio staging foundation to a small playabl
 - [x] Android CI run #88 passes for the Stage 1 handling/effects revision on the current branch.
 - [ ] Device handling, camera feel, and visual tuning still require Android hardware.
 
-### Stage 2: map set and collision
-- [ ] Inventory nested archives in root assetpack.zip and identify suitable GLBs/textures without bundling unused kit content.
-- [ ] Extract and stage only selected GLB/texture assets from City Kit Commercial, Industrial, Roads, and Suburban.
+### Stage 2: drift effects, map set, and collision
+- [x] Build a 256-particle typed effects pool for layered smoke, tire dust, and separate collision sparks; keep GLES compute and CPU fallback behavior aligned.
+- [x] Emit smoke/dust from the selected model's rear-wheel contact points, matching the continuous tire-mark strips.
+- [ ] Device visual/performance tuning is pending; smoke is a layered sprite volume approximation, not ray-marched volumetrics.
+- [x] Inventory nested archives in root assetpack.zip and identify suitable GLBs/textures without bundling unused kit content.
+- [x] Extract and stage only selected GLB/texture assets from City Kit Commercial, Industrial, Roads, and Suburban (CI verification is still pending).
 - [ ] Add map selection for Infinity Flat Sandbox, Race Map, and Infinity Procedural Sandbox.
 - [ ] Build a city free-roam scene plus a circuit and drift-parking layout from the available kits; add map-aware collision for road edges and props.
 - [ ] Keep race-map collision tied to actual road triangles, not rectangular import bounds.
@@ -118,3 +121,13 @@ Selected assets are staged under app/src/main/assets/citykit/: commercial buildi
 - Replaced duplicated/corrupted City Kit staging fragments with one clean, deterministic extraction block based on the last clean asset-stage baseline.
 - The script keeps only the selected GLBs, the matching per-kit colormaps, and each pack's license notice; assetpack.zip itself is not copied into the APK.
 - The latest failed CI was caused by a shell syntax error in the staging script; this commit is intended to clear that gate before runtime map work continues.
+
+
+## Stage 2B — drift feedback pass
+
+- [x] Expand the particle pool to 256 entries and carry a typed effect channel in each particle record.
+- [x] Layer two soft smoke puffs per rear wheel and emit a separate low dust layer from the same wheel-contact positions used by tire marks.
+- [x] Keep collision sparks visually separate from smoke and dust.
+- [x] Apply the same effect-specific gravity/drag in GLES compute and CPU fallback paths.
+- [ ] CI verification of this effects change is pending.
+- [ ] Real-device visual and frame-time tuning remains required.
