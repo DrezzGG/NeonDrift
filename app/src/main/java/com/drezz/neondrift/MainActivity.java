@@ -51,6 +51,8 @@ public final class MainActivity extends GameActivity {
     private boolean uiPaused;
     private boolean fxaaEnabled = true;
     private boolean msaaEnabled;
+    private int shadowQuality = 1;
+    private boolean sgsrEnabled;
     private int musicSoundPercent = 72;
     private int gameSoundPercent = 88;
     private float cameraOffsetX;
@@ -70,6 +72,7 @@ public final class MainActivity extends GameActivity {
     private static native void nativeSetPaused(boolean paused);
     private static native void nativeSetAudioVolumes(float music, float game);
     private static native void nativeSetGraphicsOptions(boolean fxaa, boolean msaa);
+    private static native void nativeSetVisualOptions(int shadowQuality, boolean sgsrEnabled);
     private static native void nativeSetCameraOffset(float x, float z);
 
     @Override
@@ -91,8 +94,12 @@ public final class MainActivity extends GameActivity {
             gameSoundPercent = getPreferences(MODE_PRIVATE).getInt("game_volume", 88);
             fxaaEnabled = getPreferences(MODE_PRIVATE).getBoolean("fxaa_enabled", true);
             msaaEnabled = getPreferences(MODE_PRIVATE).getBoolean("msaa_enabled", false);
+            shadowQuality = getPreferences(MODE_PRIVATE).getInt("shadow_quality", 1);
+            shadowQuality = Math.max(0, Math.min(2, shadowQuality));
+            sgsrEnabled = getPreferences(MODE_PRIVATE).getBoolean("sgsr_enabled", false);
             nativeSetAudioVolumes(musicSoundPercent / 100.0f, gameSoundPercent / 100.0f);
             nativeSetGraphicsOptions(fxaaEnabled, msaaEnabled);
+            nativeSetVisualOptions(shadowQuality, sgsrEnabled);
         } catch (LinkageError error) {
             CrashDiagnostics.writeStage(this, "java: native library load or JNI setup failed");
             throw error;
@@ -286,10 +293,16 @@ public final class MainActivity extends GameActivity {
         panel.addView(heading, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        ScrollView panelScroll = new ScrollView(this);
+        panelScroll.setFillViewport(true);
+        panelScroll.addView(panel, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        int maxPanelHeight = Math.round(
+                getResources().getDisplayMetrics().heightPixels * 0.86f);
         FrameLayout.LayoutParams panelParams = new FrameLayout.LayoutParams(
-                dp(360), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+                dp(360), maxPanelHeight, Gravity.CENTER);
         panelParams.setMargins(dp(16), dp(12), dp(16), dp(12));
-        overlay.addView(panel, panelParams);
+        overlay.addView(panelScroll, panelParams);
         root.addView(overlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         overlay.setTag(panel);
@@ -344,6 +357,7 @@ public final class MainActivity extends GameActivity {
         if (panel == null) return;
         addVolumeSetting(panel, "MUSIC SOUND", musicSoundPercent, true);
         addVolumeSetting(panel, "GAME SOUND", gameSoundPercent, false);
+        addShadowQualitySetting(panel);
 
         CheckBox fxaa = new CheckBox(this);
         fxaa.setText("FXAA  •  EDGE SMOOTHING");
@@ -372,7 +386,66 @@ public final class MainActivity extends GameActivity {
             getPreferences(MODE_PRIVATE).edit().putBoolean("msaa_enabled", checked).apply();
             nativeSetGraphicsOptions(fxaaEnabled, msaaEnabled);
         });
+        CheckBox sgsr = new CheckBox(this);
+        sgsr.setText("SNAPDRAGON SGSR  •  ON / OFF");
+        sgsr.setTextColor(Color.rgb(220, 235, 246));
+        sgsr.setButtonTintList(ColorStateList.valueOf(Color.rgb(55, 185, 211)));
+        sgsr.setChecked(sgsrEnabled);
+        LinearLayout.LayoutParams sgsrParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        sgsrParams.topMargin = dp(7);
+        panel.addView(sgsr, sgsrParams);
+        sgsr.setOnCheckedChangeListener((button, checked) -> {
+            sgsrEnabled = checked;
+            getPreferences(MODE_PRIVATE).edit().putBoolean("sgsr_enabled", checked).apply();
+            nativeSetVisualOptions(shadowQuality, sgsrEnabled);
+        });
+
+        TextView scalerNote = new TextView(this);
+        scalerNote.setText("Portable GSR 1.0 runs on PowerVR. Qualcomm's proprietary SGSR runtime is not linked in this build.");
+        scalerNote.setTextColor(Color.rgb(142, 171, 190));
+        scalerNote.setTextSize(10.0f);
+        scalerNote.setPadding(dp(4), dp(2), dp(4), dp(5));
+        panel.addView(scalerNote, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         addPanelButton(panel, "BACK", true, this::showPauseMenu);
+    }
+
+    private void addShadowQualitySetting(LinearLayout panel) {
+        TextView label = new TextView(this);
+        label.setText("SHADOW QUALITY");
+        label.setTextColor(Color.rgb(217, 234, 246));
+        label.setTextSize(12.0f);
+        label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        labelParams.topMargin = dp(13);
+        panel.addView(label, labelParams);
+
+        LinearLayout choices = new LinearLayout(this);
+        choices.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams choicesParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
+        choicesParams.topMargin = dp(5);
+        panel.addView(choices, choicesParams);
+        String[] names = {"LOW", "MEDIUM", "HIGH"};
+        for (int quality = 0; quality < names.length; ++quality) {
+            final int value = quality;
+            TextView option = makeMenuButton(names[quality], quality == shadowQuality);
+            option.setTextSize(10.0f);
+            LinearLayout.LayoutParams optionParams = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1.0f);
+            optionParams.setMargins(dp(2), 0, dp(2), 0);
+            choices.addView(option, optionParams);
+            option.setOnClickListener(view -> {
+                shadowQuality = value;
+                getPreferences(MODE_PRIVATE).edit()
+                        .putInt("shadow_quality", shadowQuality).apply();
+                nativeSetVisualOptions(shadowQuality, sgsrEnabled);
+                showSettingsPanel();
+            });
+        }
     }
 
     private void addVolumeSetting(LinearLayout panel, String title, int initial,
@@ -658,6 +731,10 @@ public final class MainActivity extends GameActivity {
                 "License: Creative Commons Attribution 3.0 (CC-BY 3.0):\n" +
                 "https://creativecommons.org/licenses/by/3.0/\n" +
                 "Original WAV used unchanged.\n\n" +
+                "LOW POLY RACE TRACK\n" +
+                "“Low poly race track” by elhayel77, Sketchfab.\n" +
+                "https://sketchfab.com/3d-models/low-poly-race-track-d672faf6f9674ca1833921dba1984a9c\n" +
+                "License: Creative Commons Attribution 4.0 International (CC BY 4.0).\n\n" +
                 "SUPERTUXKART SOUND EFFECT SOURCE BANK\n" +
                 "Uploaded by Scribe — OpenGameArt.org — CC0.\n" +
                 "https://opengameart.org/content/supertuxkart-sound-effects\n" +

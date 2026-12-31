@@ -30,7 +30,7 @@ The Java camera gesture sends only X/Z world offsets. Camera Y remains locked. F
 
 ## Collision and recovery
 
-- The perimeter boundary is a circle-radius-vs-arena-boundary check.
+- When the map is missing, the fallback practice arena uses rectangular bounds inset by the vehicle collision radius.
 - A physics movement is divided into <=0.20 world-unit segments before collision checks, reducing tunneling at the current top speed.
 - The player collision radius is 1.45 world units.
 - The same circle-overlap path is ready for traffic actors. The current scene intentionally spawns no NPC cars, so the traffic list remains empty; no extra cars are added to the arena.
@@ -47,3 +47,20 @@ Opaque 3D cars, signs, and props should use the depth buffer, not painter sortin
 ## Current scope and validation
 
 The white arena has one player car, a flat floor, tire marks, and GPU smoke. There are no NPC cars, trees, or road signs in this scene yet, so those objects cannot be visually validated until they exist. Build CI validates both Android ABIs and the JNI export, but a real-device test is still required for camera feel, collision response, and GPU-driver compatibility.
+ 
+## Map integration and collision limits
+
+- low_poly_race_track.glb is loaded at startup and rendered as static textured GLB geometry.
+- Player limits are derived from transformed X/Z bounds of the loaded map. Collision remains a conservative axis-aligned bounding rectangle, not per-triangle road or guardrail collision.
+- Boundary contact deflects the car toward the interior and preserves 90% of speed. Perimeter contacts no longer trigger anti-stuck respawn.
+- No dedicated guardrail collider mesh is supplied yet; exact road-edge and obstacle collision needs authored colliders.
+
+## Shadow settings
+
+- Low / Medium / High adjust tessellation and opacity of the soft contact/blob shadow under the player car. This is not a full shadow-map system for all track objects.
+
+## Neon GSR 1.0 and Snapdragon SGSR switch
+
+- Neon GSR 1.0 is a portable GLES 3.0 spatial reconstruction/sharpening pass used with reduced-resolution render targets. It does not require compute shaders or vendor extensions, so the shader route is intended for PowerVR GLES 3.x compatibility.
+- PowerVR is detected from GL_RENDERER / GL_VENDOR and automatically uses 0.75 internal render scale plus portable GSR1. The Snapdragon SGSR preference is stored; without Qualcomm's official SDK/backend, enabling it selects portable GSR1 rather than official Qualcomm SGSR.
+- The spatial scaler has no motion-vector or temporal-history pass. Driver-level and visual validation still require a real PowerVR device.

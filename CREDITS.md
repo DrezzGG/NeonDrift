@@ -4,6 +4,8 @@ This file records the source, license, and processing history for third-party as
 
 ## Game assets
 
+| `low_poly_race_track.glb` | elhayel77, [Low poly race track](https://sketchfab.com/3d-models/low-poly-race-track-d672faf6f9674ca1833921dba1984a9c) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | Embedded GLB track mesh and PNG texture, loaded at runtime. Attribution required. |
+
 | Asset | Source | License | Notes |
 |---|---|---|---|
 | `models/hatchback-sports.glb` and `models/Textures/colormap.png` | Kenney, Car Kit 3.1, `Models/GLB format/hatchback-sports.glb` and `Models/FBX format/Textures/colormap.png` | CC0 1.0 Universal | Extracted byte-for-byte from the root `kenney_car-kit.zip` during staging. The GLB is the runtime player vehicle; the shared Kenney colormap is staged separately for GLB URI lookup. |

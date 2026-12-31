@@ -16,10 +16,12 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <fcntl.h>
 #include <string>
 #include <thread>
@@ -43,6 +45,8 @@ std::atomic<int> gSelectedCarIndex{5};
 std::atomic<float> gMusicVolume{0.72f}, gGameVolume{0.88f};
 std::atomic<float> gCameraOffsetX{0.0f}, gCameraOffsetZ{0.0f};
 std::atomic<bool> gUserPaused{false}, gFxaaEnabled{true}, gMsaaEnabled{false};
+std::atomic<int> gShadowQuality{1}; // Low=0, Medium=1, High=2.
+std::atomic<bool> gSgsrEnabled{false}; // Vendor SGSR request; portable GSR1 is the fallback.
 struct CarHandling { float acceleration, maxSpeed, steering, grip, mass, braking; };
 constexpr std::array<CarHandling, 25> kCarHandling = {{
  {9.6f,25.0f,.43f,.90f,1.25f,18.0f},{7.6f,21.0f,.34f,.72f,1.55f,15.0f},
@@ -130,6 +134,7 @@ struct RendererState {
     GLuint vertexBuffer = 0;
     GLuint indexBuffer = 0;
     GLuint texture = 0;
+    GLuint trackVertexBuffer = 0, trackIndexBuffer = 0, trackTexture = 0;
     GLuint groundVertexBuffer = 0;
     GLuint groundIndexBuffer = 0;
     GLuint particleBuffer = 0;
@@ -156,8 +161,13 @@ struct RendererState {
     GLuint msaaFramebuffer = 0, msaaColorBuffer = 0, msaaDepthBuffer = 0;
     GLuint fxaaProgram = 0, fxaaVertexBuffer = 0;
     GLint fxaaTextureLocation = -1, fxaaTexelSizeLocation = -1;
+    GLuint gsrProgram = 0;
+    GLint gsrTextureLocation = -1, gsrTexelSizeLocation = -1;
+    GLint gsrSharpnessLocation = -1, gsrFxaaLocation = -1;
     GLint cameraPositionLocation = -1, metallicLocation = -1, roughnessLocation = -1;
-    int frameWidth = 0, frameHeight = 0;
+    int frameWidth = 0, frameHeight = 0, renderWidth = 0, renderHeight = 0;
+    float frameRenderScale = 1.0f;
+    bool isPowerVR = false, isAdreno = false;
     bool msaaActive = false, frameMsaaRequested = false;
     bool ready = false;
 };
@@ -168,6 +178,10 @@ struct EngineState {
     bool hasWindow = false;
     bool paused = true;
     ModelAsset playerCar;
+    ModelAsset trackMap;
+    bool trackMapLoaded = false;
+    float arenaMinX = -84.0f, arenaMaxX = 84.0f;
+    float arenaMinZ = -84.0f, arenaMaxZ = 84.0f;
     int selectedCarIndex = 5;
     VehicleState vehicle;
     // Spring rig; world Y is locked so the 2.5D pitch cannot be dragged.
@@ -294,6 +308,36 @@ void mat4Perspective(float fovRadians, float aspect,
     output[14] = (2.0f * farPlane * nearPlane) / (nearPlane - farPlane);
 }
 
+// Derive world X/Z bounds from all transformed vertices in the loaded map.
+bool calculateModelBoundsXZ(const ModelAsset& model,
+                            float& minX, float& maxX,
+                            float& minZ, float& maxZ) {
+    bool found = false;
+    minX = minZ = std::numeric_limits<float>::max();
+    maxX = maxZ = std::numeric_limits<float>::lowest();
+    for (const ModelPart& part : model.parts) {
+        const std::size_t begin = std::min<std::size_t>(part.firstIndex, model.indices.size());
+        const std::size_t end = std::min<std::size_t>(
+            model.indices.size(), begin + static_cast<std::size_t>(part.indexCount));
+        for (std::size_t i = begin; i < end; ++i) {
+            const std::uint32_t index = model.indices[i];
+            if (index >= model.vertices.size()) continue;
+            const ModelVertex& v = model.vertices[index];
+            const float x = part.nodeTransform[0] * v.position[0] +
+                            part.nodeTransform[4] * v.position[1] +
+                            part.nodeTransform[8] * v.position[2] + part.nodeTransform[12];
+            const float z = part.nodeTransform[2] * v.position[0] +
+                            part.nodeTransform[6] * v.position[1] +
+                            part.nodeTransform[10] * v.position[2] + part.nodeTransform[14];
+            if (!std::isfinite(x) || !std::isfinite(z)) continue;
+            minX = std::min(minX, x); maxX = std::max(maxX, x);
+            minZ = std::min(minZ, z); maxZ = std::max(maxZ, z);
+            found = true;
+        }
+    }
+    return found && maxX - minX > 4.0f && maxZ - minZ > 4.0f;
+}
+
 void mat4LookAt(const Vec3& eye, const Vec3& center,
                 const Vec3& worldUp, float output[16]) {
     const Vec3 forward = normalized(subtract(center, eye));
@@ -337,6 +381,9 @@ GLuint compileShader(GLenum type, const char* source) {
 
 void releaseRenderer(RendererState& renderer) {
     if (renderer.texture != 0) glDeleteTextures(1, &renderer.texture);
+    if (renderer.trackTexture != 0) glDeleteTextures(1, &renderer.trackTexture);
+    if (renderer.trackVertexBuffer != 0) glDeleteBuffers(1, &renderer.trackVertexBuffer);
+    if (renderer.trackIndexBuffer != 0) glDeleteBuffers(1, &renderer.trackIndexBuffer);
     if (renderer.vertexBuffer != 0) glDeleteBuffers(1, &renderer.vertexBuffer);
     if (renderer.indexBuffer != 0) glDeleteBuffers(1, &renderer.indexBuffer);
     if (renderer.groundVertexBuffer != 0)
@@ -352,6 +399,7 @@ void releaseRenderer(RendererState& renderer) {
     if (renderer.proceduralBuffer != 0) glDeleteBuffers(1, &renderer.proceduralBuffer);
     if (renderer.markProgram != 0) glDeleteProgram(renderer.markProgram);
     if (renderer.fxaaProgram != 0) glDeleteProgram(renderer.fxaaProgram);
+    if (renderer.gsrProgram != 0) glDeleteProgram(renderer.gsrProgram);
     if (renderer.fxaaVertexBuffer != 0) glDeleteBuffers(1, &renderer.fxaaVertexBuffer);
     if (renderer.sceneFramebuffer != 0) glDeleteFramebuffers(1, &renderer.sceneFramebuffer);
     if (renderer.sceneColorTexture != 0) glDeleteTextures(1, &renderer.sceneColorTexture);
@@ -363,10 +411,27 @@ void releaseRenderer(RendererState& renderer) {
     renderer = RendererState{};
 }
 
-bool initializeRenderer(const ModelAsset& model,
+bool initializeRenderer(const ModelAsset& model, const ModelAsset& trackMap,
                         const std::array<GpuParticle, kParticleCount>& initialParticles,
                         RendererState& renderer) {
     writeStartupStage("native: renderer and shader initialization started");
+    const char* rendererNameRaw = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+    const char* vendorNameRaw = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
+    std::string gpuName = rendererNameRaw ? rendererNameRaw : "unknown";
+    std::string gpuVendor = vendorNameRaw ? vendorNameRaw : "unknown";
+    std::transform(gpuName.begin(), gpuName.end(), gpuName.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    std::transform(gpuVendor.begin(), gpuVendor.end(), gpuVendor.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    renderer.isPowerVR = gpuName.find("powervr") != std::string::npos ||
+                         gpuVendor.find("imagination") != std::string::npos ||
+                         gpuVendor.find("powervr") != std::string::npos;
+    renderer.isAdreno = gpuName.find("adreno") != std::string::npos ||
+                        gpuVendor.find("qualcomm") != std::string::npos;
+    LOGI("GPU detected: vendor=%s renderer=%s; PowerVR=%s Adreno=%s",
+         vendorNameRaw ? vendorNameRaw : "unknown",
+         rendererNameRaw ? rendererNameRaw : "unknown",
+         renderer.isPowerVR ? "yes" : "no", renderer.isAdreno ? "yes" : "no");
     static const char* vertexSource = R"(
         #version 300 es
         layout(location = 0) in vec3 aPosition;
@@ -500,6 +565,38 @@ bool initializeRenderer(const ModelAsset& model,
              model.textureWidth, model.textureHeight);
     } else {
         LOGW("Vehicle texture unavailable; renderer will use its fallback material");
+    }
+
+    // Upload the selected low-poly map GLB and its embedded texture.
+    if (!trackMap.vertices.empty() && !trackMap.indices.empty()) {
+        glGenBuffers(1, &renderer.trackVertexBuffer);
+        glBindBuffer(GL_ARRAY_BUFFER, renderer.trackVertexBuffer);
+        glBufferData(GL_ARRAY_BUFFER,
+                     static_cast<GLsizeiptr>(trackMap.vertices.size() * sizeof(ModelVertex)),
+                     trackMap.vertices.data(), GL_STATIC_DRAW);
+        glGenBuffers(1, &renderer.trackIndexBuffer);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, renderer.trackIndexBuffer);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER,
+                     static_cast<GLsizeiptr>(trackMap.indices.size() * sizeof(std::uint32_t)),
+                     trackMap.indices.data(), GL_STATIC_DRAW);
+        if (trackMap.hasTexture && trackMap.textureWidth > 0 &&
+            trackMap.textureHeight > 0 && !trackMap.textureRgba.empty()) {
+            glGenTextures(1, &renderer.trackTexture);
+            glBindTexture(GL_TEXTURE_2D, renderer.trackTexture);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA,
+                         trackMap.textureWidth, trackMap.textureHeight, 0,
+                         GL_RGBA, GL_UNSIGNED_BYTE, trackMap.textureRgba.data());
+        }
+        LOGI("Track GLB uploaded: vertices=%zu parts=%zu texture=%s",
+             trackMap.vertices.size(), trackMap.parts.size(),
+             renderer.trackTexture ? "embedded PNG" : "flat fallback");
+    } else {
+        LOGW("Map unavailable; procedural practice-floor fallback remains active");
     }
 
     const ModelVertex ground[4] = {
@@ -683,10 +780,73 @@ bool initializeRenderer(const ModelAsset& model,
     if(renderer.fxaaProgram){
         renderer.fxaaTextureLocation=glGetUniformLocation(renderer.fxaaProgram,"uScene");
         renderer.fxaaTexelSizeLocation=glGetUniformLocation(renderer.fxaaProgram,"uTexelSize");
-        const float quad[]={-1,-1,0,0,1,-1,1,0,1,1,1,1,-1,-1,0,0,1,1,1,1,-1,1,0,1};
-        glGenBuffers(1,&renderer.fxaaVertexBuffer);glBindBuffer(GL_ARRAY_BUFFER,renderer.fxaaVertexBuffer);
-        glBufferData(GL_ARRAY_BUFFER,sizeof(quad),quad,GL_STATIC_DRAW);
     }
+
+    // Neon GSR 1.0: portable GLES 3.0 spatial reconstruction + edge sharpening.
+    // No compute shaders, temporal motion vectors, or vendor-only extensions are used.
+    static const char* gsrFsSource = R"(
+        #version 300 es
+        precision highp float;
+        in vec2 vTexCoord;
+        uniform sampler2D uScene;
+        uniform vec2 uTexelSize;
+        uniform float uSharpness;
+        uniform int uApplyFxaa;
+        out vec4 outColor;
+        float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+        void main() {
+            vec3 c = texture(uScene, vTexCoord).rgb;
+            vec3 n = texture(uScene, vTexCoord + vec2(0.0, -uTexelSize.y)).rgb;
+            vec3 s = texture(uScene, vTexCoord + vec2(0.0,  uTexelSize.y)).rgb;
+            vec3 w = texture(uScene, vTexCoord + vec2(-uTexelSize.x, 0.0)).rgb;
+            vec3 e = texture(uScene, vTexCoord + vec2( uTexelSize.x, 0.0)).rgb;
+            float contrast = max(max(abs(luma(c)-luma(n)), abs(luma(c)-luma(s))),
+                                 max(abs(luma(c)-luma(w)), abs(luma(c)-luma(e))));
+            vec3 neighborhood = (n + s + w + e) * 0.25;
+            float edge = smoothstep(0.025, 0.18, contrast);
+            vec3 reconstructed = clamp(c + (c - neighborhood) * uSharpness * edge,
+                                       0.0, 1.0);
+            if (uApplyFxaa == 1 && edge > 0.15)
+                reconstructed = mix(reconstructed, neighborhood, 0.08 * edge);
+            outColor = vec4(reconstructed, 1.0);
+        }
+    )";
+    const GLuint gsrVs = compileShader(GL_VERTEX_SHADER, fxaaVsSource);
+    const GLuint gsrFs = compileShader(GL_FRAGMENT_SHADER, gsrFsSource);
+    if (gsrVs != 0 && gsrFs != 0) {
+        renderer.gsrProgram = glCreateProgram();
+        glAttachShader(renderer.gsrProgram, gsrVs);
+        glAttachShader(renderer.gsrProgram, gsrFs);
+        glLinkProgram(renderer.gsrProgram);
+        GLint gsrLinked = GL_FALSE;
+        glGetProgramiv(renderer.gsrProgram, GL_LINK_STATUS, &gsrLinked);
+        if (gsrLinked != GL_TRUE) {
+            char gsrLog[768]{};
+            GLsizei gsrLength = 0;
+            glGetProgramInfoLog(renderer.gsrProgram, static_cast<GLsizei>(sizeof(gsrLog)),
+                                &gsrLength, gsrLog);
+            LOGW("GSR1 shader link failed: %.*s; linear fallback remains",
+                 static_cast<int>(gsrLength), gsrLog);
+            glDeleteProgram(renderer.gsrProgram);
+            renderer.gsrProgram = 0;
+        }
+    }
+    if (gsrVs != 0) glDeleteShader(gsrVs);
+    if (gsrFs != 0) glDeleteShader(gsrFs);
+    if (renderer.gsrProgram != 0) {
+        renderer.gsrTextureLocation = glGetUniformLocation(renderer.gsrProgram, "uScene");
+        renderer.gsrTexelSizeLocation = glGetUniformLocation(renderer.gsrProgram, "uTexelSize");
+        renderer.gsrSharpnessLocation = glGetUniformLocation(renderer.gsrProgram, "uSharpness");
+        renderer.gsrFxaaLocation = glGetUniformLocation(renderer.gsrProgram, "uApplyFxaa");
+    }
+
+    // Shared fullscreen quad for both post-processing programs.
+    const float quad[] = {-1,-1,0,0, 1,-1,1,0, 1,1,1,1,
+                          -1,-1,0,0, 1,1,1,1, -1,1,0,1};
+    glGenBuffers(1, &renderer.fxaaVertexBuffer);
+    glBindBuffer(GL_ARRAY_BUFFER, renderer.fxaaVertexBuffer);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(quad), quad, GL_STATIC_DRAW);
+
 
     // Procedural geometry: a faint square guide grid generated at runtime.
     std::vector<MarkVertex> guides;
@@ -704,18 +864,19 @@ bool initializeRenderer(const ModelAsset& model,
         const MarkVertex d{{x1 + nx, -0.145f, z1 + nz}, alpha};
         guides.insert(guides.end(), {a, b, c, a, c, d});
     };
-    for (int coordinate = -80; coordinate <= 80; coordinate += 10) {
-        appendGuideQuad(static_cast<float>(coordinate), -85.0f,
-                        static_cast<float>(coordinate), 85.0f, 0.018f, 0.22f);
-        appendGuideQuad(-85.0f, static_cast<float>(coordinate),
-                        85.0f, static_cast<float>(coordinate), 0.018f, 0.22f);
+    if (trackMap.vertices.empty()) {
+        for (int coordinate = -80; coordinate <= 80; coordinate += 10) {
+            appendGuideQuad(static_cast<float>(coordinate), -85.0f,
+                            static_cast<float>(coordinate), 85.0f, 0.018f, 0.22f);
+            appendGuideQuad(-85.0f, static_cast<float>(coordinate),
+                            85.0f, static_cast<float>(coordinate), 0.018f, 0.22f);
+        }
+        constexpr float rail = tuning::kArenaHalfExtent;
+        appendGuideQuad(-rail, -rail, rail, -rail, 0.10f, 0.72f);
+        appendGuideQuad(-rail, rail, rail, rail, 0.10f, 0.72f);
+        appendGuideQuad(-rail, -rail, -rail, rail, 0.10f, 0.72f);
+        appendGuideQuad(rail, -rail, rail, rail, 0.10f, 0.72f);
     }
-    // Visible boundary strips align with the arena collision walls.
-    constexpr float rail = tuning::kArenaHalfExtent;
-    appendGuideQuad(-rail, -rail, rail, -rail, 0.10f, 0.72f);
-    appendGuideQuad(-rail, rail, rail, rail, 0.10f, 0.72f);
-    appendGuideQuad(-rail, -rail, -rail, rail, 0.10f, 0.72f);
-    appendGuideQuad(rail, -rail, rail, rail, 0.10f, 0.72f);
     renderer.proceduralVertexCount = guides.size();
     glGenBuffers(1, &renderer.proceduralBuffer);
     glBindBuffer(GL_ARRAY_BUFFER, renderer.proceduralBuffer);
@@ -777,69 +938,158 @@ void drawModelGeometry(const ModelAsset& model, GLuint vertexBuffer,
     }
 }
 
-bool ensureFrameTargets(RendererState& r,int width,int height,bool requestMsaa){
-    if(r.frameWidth==width&&r.frameHeight==height&&r.sceneFramebuffer&&r.frameMsaaRequested==requestMsaa)return true;
-    if(r.sceneFramebuffer)glDeleteFramebuffers(1,&r.sceneFramebuffer);
-    if(r.sceneColorTexture)glDeleteTextures(1,&r.sceneColorTexture);
-    if(r.sceneDepthBuffer)glDeleteRenderbuffers(1,&r.sceneDepthBuffer);
-    if(r.msaaFramebuffer)glDeleteFramebuffers(1,&r.msaaFramebuffer);
-    if(r.msaaColorBuffer)glDeleteRenderbuffers(1,&r.msaaColorBuffer);
-    if(r.msaaDepthBuffer)glDeleteRenderbuffers(1,&r.msaaDepthBuffer);
-    r.sceneFramebuffer=r.sceneColorTexture=r.sceneDepthBuffer=0;
-    r.msaaFramebuffer=r.msaaColorBuffer=r.msaaDepthBuffer=0;r.msaaActive=false;
-    r.frameWidth=width;r.frameHeight=height;r.frameMsaaRequested=requestMsaa;
-    glGenFramebuffers(1,&r.sceneFramebuffer);glBindFramebuffer(GL_FRAMEBUFFER,r.sceneFramebuffer);
-    glGenTextures(1,&r.sceneColorTexture);glBindTexture(GL_TEXTURE_2D,r.sceneColorTexture);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
-    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,r.sceneColorTexture,0);
-    glGenRenderbuffers(1,&r.sceneDepthBuffer);glBindRenderbuffer(GL_RENDERBUFFER,r.sceneDepthBuffer);
-    glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT24,width,height);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,r.sceneDepthBuffer);
-    if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE){glBindFramebuffer(GL_FRAMEBUFFER,0);return false;}
-    if(requestMsaa){
-        GLint maxSamples=1;glGetIntegerv(GL_MAX_SAMPLES,&maxSamples);
-        GLsizei samples=static_cast<GLsizei>(std::max(1,std::min(4,maxSamples)));
-        if(samples>1){
-            glGenFramebuffers(1,&r.msaaFramebuffer);glBindFramebuffer(GL_FRAMEBUFFER,r.msaaFramebuffer);
-            glGenRenderbuffers(1,&r.msaaColorBuffer);glBindRenderbuffer(GL_RENDERBUFFER,r.msaaColorBuffer);
-            glRenderbufferStorageMultisample(GL_RENDERBUFFER,samples,GL_RGBA8,width,height);
-            glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_RENDERBUFFER,r.msaaColorBuffer);
-            glGenRenderbuffers(1,&r.msaaDepthBuffer);glBindRenderbuffer(GL_RENDERBUFFER,r.msaaDepthBuffer);
-            glRenderbufferStorageMultisample(GL_RENDERBUFFER,samples,GL_DEPTH_COMPONENT24,width,height);
-            glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,r.msaaDepthBuffer);
-            r.msaaActive=glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE;
-            if(!r.msaaActive){glDeleteFramebuffers(1,&r.msaaFramebuffer);glDeleteRenderbuffers(1,&r.msaaColorBuffer);glDeleteRenderbuffers(1,&r.msaaDepthBuffer);r.msaaFramebuffer=r.msaaColorBuffer=r.msaaDepthBuffer=0;}
+bool ensureFrameTargets(RendererState& r, int width, int height,
+                        bool requestMsaa, float requestedScale) {
+    const float scale = std::clamp(requestedScale, 0.55f, 1.0f);
+    const int targetWidth = std::max(1, static_cast<int>(std::lround(width * scale)));
+    const int targetHeight = std::max(1, static_cast<int>(std::lround(height * scale)));
+    if (r.frameWidth == width && r.frameHeight == height && r.sceneFramebuffer != 0 &&
+        r.frameMsaaRequested == requestMsaa &&
+        std::abs(r.frameRenderScale - scale) < 0.001f) return true;
+
+    if (r.sceneFramebuffer) glDeleteFramebuffers(1, &r.sceneFramebuffer);
+    if (r.sceneColorTexture) glDeleteTextures(1, &r.sceneColorTexture);
+    if (r.sceneDepthBuffer) glDeleteRenderbuffers(1, &r.sceneDepthBuffer);
+    if (r.msaaFramebuffer) glDeleteFramebuffers(1, &r.msaaFramebuffer);
+    if (r.msaaColorBuffer) glDeleteRenderbuffers(1, &r.msaaColorBuffer);
+    if (r.msaaDepthBuffer) glDeleteRenderbuffers(1, &r.msaaDepthBuffer);
+    r.sceneFramebuffer = r.sceneColorTexture = r.sceneDepthBuffer = 0;
+    r.msaaFramebuffer = r.msaaColorBuffer = r.msaaDepthBuffer = 0;
+    r.msaaActive = false;
+    r.frameWidth = r.frameHeight = 0;
+
+    glGenFramebuffers(1, &r.sceneFramebuffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, r.sceneFramebuffer);
+    glGenTextures(1, &r.sceneColorTexture);
+    glBindTexture(GL_TEXTURE_2D, r.sceneColorTexture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, targetWidth, targetHeight,
+                 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                           GL_TEXTURE_2D, r.sceneColorTexture, 0);
+    glGenRenderbuffers(1, &r.sceneDepthBuffer);
+    glBindRenderbuffer(GL_RENDERBUFFER, r.sceneDepthBuffer);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, targetWidth, targetHeight);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                               GL_RENDERBUFFER, r.sceneDepthBuffer);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, targetWidth, targetHeight);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            LOGW("Scene FBO incomplete at %dx%d", targetWidth, targetHeight);
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glDeleteFramebuffers(1, &r.sceneFramebuffer);
+            glDeleteTextures(1, &r.sceneColorTexture);
+            glDeleteRenderbuffers(1, &r.sceneDepthBuffer);
+            r.sceneFramebuffer = r.sceneColorTexture = r.sceneDepthBuffer = 0;
+            return false;
+        }
+        LOGI("Scene FBO falling back to 16-bit depth");
+    }
+
+    if (requestMsaa) {
+        GLint maxSamples = 1;
+        glGetIntegerv(GL_MAX_SAMPLES, &maxSamples);
+        const GLsizei samples = static_cast<GLsizei>(std::max(1, std::min(4, maxSamples)));
+        if (samples > 1) {
+            glGenFramebuffers(1, &r.msaaFramebuffer);
+            glBindFramebuffer(GL_FRAMEBUFFER, r.msaaFramebuffer);
+            glGenRenderbuffers(1, &r.msaaColorBuffer);
+            glBindRenderbuffer(GL_RENDERBUFFER, r.msaaColorBuffer);
+            glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8,
+                                             targetWidth, targetHeight);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
+                                       GL_RENDERBUFFER, r.msaaColorBuffer);
+            glGenRenderbuffers(1, &r.msaaDepthBuffer);
+            glBindRenderbuffer(GL_RENDERBUFFER, r.msaaDepthBuffer);
+            glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT24,
+                                             targetWidth, targetHeight);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+                                       GL_RENDERBUFFER, r.msaaDepthBuffer);
+            r.msaaActive = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+            if (!r.msaaActive) {
+                glDeleteFramebuffers(1, &r.msaaFramebuffer);
+                glDeleteRenderbuffers(1, &r.msaaColorBuffer);
+                glDeleteRenderbuffers(1, &r.msaaDepthBuffer);
+                r.msaaFramebuffer = r.msaaColorBuffer = r.msaaDepthBuffer = 0;
+            }
         }
     }
-    glBindFramebuffer(GL_FRAMEBUFFER,0);
-    LOGI("Frame target %dx%d MSAA %s",width,height,r.msaaActive?"4x active":"unsupported/off");
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    r.frameWidth = width; r.frameHeight = height;
+    r.renderWidth = targetWidth; r.renderHeight = targetHeight;
+    r.frameRenderScale = scale;
+    r.frameMsaaRequested = requestMsaa;
+    LOGI("Frame targets %dx%d -> %dx%d @ %.2f; MSAA=%s",
+         width, height, targetWidth, targetHeight, scale,
+         r.msaaActive ? "4x" : "off");
     return true;
 }
-void presentFrame(RendererState& r,int width,int height,bool fxaa){
-    if(r.msaaActive){
-        glBindFramebuffer(GL_READ_FRAMEBUFFER,r.msaaFramebuffer);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER,r.sceneFramebuffer);
-        glBlitFramebuffer(0,0,width,height,0,0,width,height,GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+
+void presentFrame(RendererState& r, int width, int height, bool fxaa, bool gsr1) {
+    const int sourceWidth = std::max(1, r.renderWidth);
+    const int sourceHeight = std::max(1, r.renderHeight);
+    if (r.msaaActive) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, r.msaaFramebuffer);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, r.sceneFramebuffer);
+        glBlitFramebuffer(0, 0, sourceWidth, sourceHeight,
+                          0, 0, sourceWidth, sourceHeight,
+                          GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT, GL_NEAREST);
     }
-    glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,width,height);
-    if(fxaa&&r.fxaaProgram&&r.fxaaVertexBuffer){
-        glDisable(GL_DEPTH_TEST);glDisable(GL_BLEND);glDepthMask(GL_FALSE);
-        glUseProgram(r.fxaaProgram);glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,r.sceneColorTexture);
-        glUniform1i(r.fxaaTextureLocation,0);glUniform2f(r.fxaaTexelSizeLocation,1.0f/width,1.0f/height);
-        glBindBuffer(GL_ARRAY_BUFFER,r.fxaaVertexBuffer);glEnableVertexAttribArray(0);glEnableVertexAttribArray(1);
-        glVertexAttribPointer(0,2,GL_FLOAT,GL_FALSE,sizeof(float)*4,nullptr);
-        glVertexAttribPointer(1,2,GL_FLOAT,GL_FALSE,sizeof(float)*4,reinterpret_cast<const void*>(sizeof(float)*2));
-        glDrawArrays(GL_TRIANGLES,0,6);glDepthMask(GL_TRUE);glEnable(GL_DEPTH_TEST);
-    }else{
-        glBindFramebuffer(GL_READ_FRAMEBUFFER,r.sceneFramebuffer);glBindFramebuffer(GL_DRAW_FRAMEBUFFER,0);
-        glBlitFramebuffer(0,0,width,height,0,0,width,height,GL_COLOR_BUFFER_BIT,GL_NEAREST);
-        glBindFramebuffer(GL_FRAMEBUFFER,0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, width, height);
+    if (gsr1 && r.gsrProgram && r.fxaaVertexBuffer) {
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_BLEND);
+        glDepthMask(GL_FALSE);
+        glUseProgram(r.gsrProgram);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, r.sceneColorTexture);
+        glUniform1i(r.gsrTextureLocation, 0);
+        glUniform2f(r.gsrTexelSizeLocation,
+                    1.0f / static_cast<float>(sourceWidth),
+                    1.0f / static_cast<float>(sourceHeight));
+        glUniform1f(r.gsrSharpnessLocation, r.isPowerVR ? 0.22f : 0.18f);
+        glUniform1i(r.gsrFxaaLocation, fxaa ? 1 : 0);
+        glBindBuffer(GL_ARRAY_BUFFER, r.fxaaVertexBuffer);
+        glEnableVertexAttribArray(0); glEnableVertexAttribArray(1);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, nullptr);
+        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4,
+                              reinterpret_cast<const void*>(sizeof(float) * 2));
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_DEPTH_TEST);
+    } else if (fxaa && r.fxaaProgram && r.fxaaVertexBuffer) {
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_BLEND);
+        glDepthMask(GL_FALSE);
+        glUseProgram(r.fxaaProgram);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, r.sceneColorTexture);
+        glUniform1i(r.fxaaTextureLocation, 0);
+        glUniform2f(r.fxaaTexelSizeLocation,
+                    1.0f / static_cast<float>(sourceWidth),
+                    1.0f / static_cast<float>(sourceHeight));
+        glBindBuffer(GL_ARRAY_BUFFER, r.fxaaVertexBuffer);
+        glEnableVertexAttribArray(0); glEnableVertexAttribArray(1);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4, nullptr);
+        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(float) * 4,
+                              reinterpret_cast<const void*>(sizeof(float) * 2));
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_DEPTH_TEST);
+    } else {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, r.sceneFramebuffer);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+        glBlitFramebuffer(0, 0, sourceWidth, sourceHeight,
+                          0, 0, width, height, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
     }
 }
+
 void drawFrame(EglState& egl, RendererState& renderer,
                const ModelAsset& car, const VehicleState& vehicle,
                EngineState& engine) {
@@ -850,9 +1100,20 @@ void drawFrame(EglState& egl, RendererState& renderer,
     if (width <= 0 || height <= 0) return;
 
     if(!renderer.ready){glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,width,height);glClearColor(0.985f,0.99f,1.0f,1.0f);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);return;}
-    const bool targetsReady=ensureFrameTargets(renderer,width,height,gMsaaEnabled.load(std::memory_order_relaxed));
-    glBindFramebuffer(GL_FRAMEBUFFER,targetsReady?(renderer.msaaActive?renderer.msaaFramebuffer:renderer.sceneFramebuffer):0);
-    glViewport(0,0,width,height);glClearColor(0.985f,0.99f,1.0f,1.0f);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    // PowerVR automatically selects the portable GSR1 path at reduced resolution.
+    // Qualcomm SGSR is not linked in this build; the switch therefore chooses our GSR1 fallback.
+    const bool useGsr1 = renderer.isPowerVR ||
+        gSgsrEnabled.load(std::memory_order_relaxed);
+    const float renderScale = renderer.isPowerVR ? 0.75f : (useGsr1 ? 0.82f : 1.0f);
+    const bool targetsReady = ensureFrameTargets(
+        renderer, width, height, gMsaaEnabled.load(std::memory_order_relaxed), renderScale);
+    const int activeWidth = targetsReady ? renderer.renderWidth : width;
+    const int activeHeight = targetsReady ? renderer.renderHeight : height;
+    glBindFramebuffer(GL_FRAMEBUFFER,
+        targetsReady ? (renderer.msaaActive ? renderer.msaaFramebuffer : renderer.sceneFramebuffer) : 0);
+    glViewport(0, 0, activeWidth, activeHeight);
+    glClearColor(0.985f, 0.99f, 1.0f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     // The spring advances in updateCameraRig() using deltaTime.
     const Vec3 eye{engine.cameraX, tuning::kCameraHeight, engine.cameraZ};
     const float forwardX = std::sin(vehicle.yaw);
@@ -895,6 +1156,26 @@ void drawFrame(EglState& egl, RendererState& renderer,
     glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, nullptr);
     glUniform1i(renderer.floorModeLocation, 0);
 
+    // Render the committed map GLB and embedded base-color texture.
+    if (engine.trackMapLoaded && renderer.trackVertexBuffer != 0 &&
+        renderer.trackIndexBuffer != 0) {
+        float trackTransform[16];
+        mat4Identity(trackTransform);
+        glUseProgram(renderer.program);
+        glUniformMatrix4fv(renderer.viewProjectionLocation, 1, GL_FALSE, viewProjection);
+        glUniform3f(renderer.cameraPositionLocation, eye.x, eye.y, eye.z);
+        glUniform1f(renderer.metallicLocation, 0.0f);
+        glUniform1f(renderer.roughnessLocation, 0.82f);
+        glUniform1i(renderer.samplerLocation, 0);
+        glActiveTexture(GL_TEXTURE0);
+        if (renderer.trackTexture != 0) glBindTexture(GL_TEXTURE_2D, renderer.trackTexture);
+        glUniform1i(renderer.hasTextureLocation, renderer.trackTexture != 0 ? 1 : 0);
+        glUniform1i(renderer.floorModeLocation, 0);
+        glUniform3f(renderer.tintLocation, 0.72f, 0.74f, 0.78f);
+        drawModelGeometry(engine.trackMap, renderer.trackVertexBuffer,
+                          renderer.trackIndexBuffer, trackTransform, vehicle, renderer);
+    }
+
     // Runtime-generated geometry and soft shadow/tire marks share one lightweight pass.
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -915,16 +1196,17 @@ void drawFrame(EglState& egl, RendererState& renderer,
     std::vector<MarkVertex>& marks = engine.markVertices;
     marks.clear();
     if(marks.capacity()<kSkidMarkCount*36+102)marks.reserve(kSkidMarkCount*36+102);
-    auto appendMarkQuad=[&marks,&vehicle](float x,float z,float yaw,float lateral,float alpha){
+    const float decalY = engine.trackMapLoaded ? 0.025f : -0.13f;
+    auto appendMarkQuad=[&marks,&vehicle,decalY](float x,float z,float yaw,float lateral,float alpha){
         const float fx=std::sin(yaw),fz=std::cos(yaw),sx=std::cos(yaw),sz=-std::sin(yaw);
         const float cx=x-fx*0.92f+sx*lateral,cz=z-fz*0.92f+sz*lateral;
         const float halfLength=0.28f+std::min(0.55f,vehicle.speed*0.018f);
         const float halfWidth=0.075f,soft=0.030f;
         auto strip=[&](float s0,float s1,float a0,float a1){
-            const MarkVertex a{{cx-fx*halfLength+sx*s0,-0.13f,cz-fz*halfLength+sz*s0},a0};
-            const MarkVertex b{{cx-fx*halfLength+sx*s1,-0.13f,cz-fz*halfLength+sz*s1},a1};
-            const MarkVertex c{{cx+fx*halfLength+sx*s1,-0.13f,cz+fz*halfLength+sz*s1},a1};
-            const MarkVertex d{{cx+fx*halfLength+sx*s0,-0.13f,cz+fz*halfLength+sz*s0},a0};
+            const MarkVertex a{{cx-fx*halfLength+sx*s0,decalY,cz-fz*halfLength+sz*s0},a0};
+            const MarkVertex b{{cx-fx*halfLength+sx*s1,decalY,cz-fz*halfLength+sz*s1},a1};
+            const MarkVertex c{{cx+fx*halfLength+sx*s1,decalY,cz+fz*halfLength+sz*s1},a1};
+            const MarkVertex d{{cx+fx*halfLength+sx*s0,decalY,cz+fz*halfLength+sz*s0},a0};
             marks.insert(marks.end(),{a,b,c,a,c,d});
         };
         strip(-halfWidth,-halfWidth+soft,0.0f,alpha);
@@ -954,16 +1236,20 @@ void drawFrame(EglState& egl, RendererState& renderer,
         appendMarkQuad(mark.x, mark.z, mark.yaw, -0.38f, fade);
         appendMarkQuad(mark.x, mark.z, mark.yaw, 0.38f, fade);
     }
-    // 32-triangle radial fade makes a soft, cheap blob shadow under the car.
-    const MarkVertex shadowCenter{{vehicle.x, -0.125f, vehicle.z}, 0.16f};
-    for (int segment = 0; segment < 32; ++segment) {
-        const float a0 = (static_cast<float>(segment) / 32.0f) * 2.0f * kPi;
-        const float a1 = (static_cast<float>(segment + 1) / 32.0f) * 2.0f * kPi;
+    // Shadow presets adjust tessellation and opacity of the contact/blob shadow.
+    const int shadowQuality = std::clamp(gShadowQuality.load(std::memory_order_relaxed), 0, 2);
+    const int shadowSegments = shadowQuality == 0 ? 12 : (shadowQuality == 1 ? 24 : 48);
+    const float shadowOpacity = shadowQuality == 0 ? 0.12f :
+                                (shadowQuality == 1 ? 0.16f : 0.19f);
+    const MarkVertex shadowCenter{{vehicle.x, decalY + 0.008f, vehicle.z}, shadowOpacity};
+    for (int segment = 0; segment < shadowSegments; ++segment) {
+        const float a0 = (static_cast<float>(segment) / static_cast<float>(shadowSegments)) * 2.0f * kPi;
+        const float a1 = (static_cast<float>(segment + 1) / static_cast<float>(shadowSegments)) * 2.0f * kPi;
         const MarkVertex outer0{{
-            vehicle.x + std::cos(a0) * 0.95f, -0.125f,
+            vehicle.x + std::cos(a0) * 0.95f, decalY + 0.008f,
             vehicle.z + std::sin(a0) * 1.45f}, 0.0f};
         const MarkVertex outer1{{
-            vehicle.x + std::cos(a1) * 0.95f, -0.125f,
+            vehicle.x + std::cos(a1) * 0.95f, decalY + 0.008f,
             vehicle.z + std::sin(a1) * 1.45f}, 0.0f};
         marks.insert(marks.end(), {shadowCenter, outer0, outer1});
     }
@@ -1039,9 +1325,12 @@ void drawFrame(EglState& egl, RendererState& renderer,
         glDisable(GL_BLEND);
     }
 
-    // One vehicle only: the remaining models are selectable from the menu.
-    if(targetsReady)presentFrame(renderer,width,height,gFxaaEnabled.load(std::memory_order_relaxed));
-    else glBindFramebuffer(GL_FRAMEBUFFER,0);
+    if (targetsReady) {
+        presentFrame(renderer, width, height,
+                     gFxaaEnabled.load(std::memory_order_relaxed), useGsr1);
+    } else {
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
 }
 
 void updateCameraRig(EngineState& engine, float deltaSeconds) {
@@ -1159,20 +1448,34 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
         std::ceil(distance / tuning::kCollisionStepDistance))));
     const float stepX = moveX / static_cast<float>(subSteps);
     const float stepZ = moveZ / static_cast<float>(subSteps);
-    const float safeLimit = tuning::kArenaHalfExtent - tuning::kVehicleCollisionRadius;
+    const float radius = tuning::kVehicleCollisionRadius;
+    const float safeMinX = engine.arenaMinX + radius;
+    const float safeMaxX = engine.arenaMaxX - radius;
+    const float safeMinZ = engine.arenaMinZ + radius;
+    const float safeMaxZ = engine.arenaMaxZ - radius;
     bool collided = false;
+    bool boundaryCollision = false;
+    bool trafficCollision = false;
+    float reflectedX = std::sin(heading);
+    float reflectedZ = std::cos(heading);
 
     // Swept sub-stepping: every tested segment is <= 0.20 world units so a
     // high-speed car cannot jump from one side of a thin guardrail to the other.
     for (int step = 0; step < subSteps; ++step) {
         float candidateX = car.x + stepX;
         float candidateZ = car.z + stepZ;
-        if (candidateX > safeLimit || candidateX < -safeLimit) {
-            candidateX = std::clamp(candidateX, -safeLimit, safeLimit);
+        if (candidateX > safeMaxX || candidateX < safeMinX) {
+            const bool hitPositiveX = candidateX > safeMaxX;
+            candidateX = std::clamp(candidateX, safeMinX, safeMaxX);
+            reflectedX = hitPositiveX ? -std::abs(reflectedX) : std::abs(reflectedX);
+            boundaryCollision = true;
             collided = true;
         }
-        if (candidateZ > safeLimit || candidateZ < -safeLimit) {
-            candidateZ = std::clamp(candidateZ, -safeLimit, safeLimit);
+        if (candidateZ > safeMaxZ || candidateZ < safeMinZ) {
+            const bool hitPositiveZ = candidateZ > safeMaxZ;
+            candidateZ = std::clamp(candidateZ, safeMinZ, safeMaxZ);
+            reflectedZ = hitPositiveZ ? -std::abs(reflectedZ) : std::abs(reflectedZ);
+            boundaryCollision = true;
             collided = true;
         }
 
@@ -1189,6 +1492,7 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
                 const float normalZ = dist > 0.001f ? dz / dist : std::cos(car.yaw);
                 candidateX = other.x + normalX * minDistance;
                 candidateZ = other.z + normalZ * minDistance;
+                trafficCollision = true;
                 collided = true;
             }
         }
@@ -1197,22 +1501,27 @@ void updateVehicle(EngineState& engine, float deltaSeconds) {
         if (collided) break;
     }
 
-    if (collided) {
-        car.speed *= 0.12f;
-        car.driftAngle *= 0.20f;
+    if (boundaryCollision) {
+        // Deflect inward but preserve most momentum; no wall-induced crawl.
+        car.speed *= 0.90f;
+        car.driftAngle *= 0.65f;
+        if (std::abs(reflectedX) + std::abs(reflectedZ) > 0.001f)
+            car.yaw = std::atan2(reflectedX, reflectedZ) - car.driftAngle;
+        car.skidAmount = std::max(car.skidAmount, 0.18f);
+    } else if (trafficCollision) {
+        car.speed *= 0.45f;
+        car.driftAngle *= 0.40f;
         car.skidAmount = std::max(car.skidAmount, 0.30f);
     }
-    if (!collided && std::abs(car.x) < safeLimit - 4.0f &&
-        std::abs(car.z) < safeLimit - 4.0f) {
+    if (!collided && car.x > safeMinX + 2.0f && car.x < safeMaxX - 2.0f &&
+        car.z > safeMinZ + 2.0f && car.z < safeMaxZ - 2.0f) {
         engine.lastSafeX = car.x;
         engine.lastSafeZ = car.z;
     }
-    if (collided && throttle >= tuning::kStuckThrottleThreshold &&
-        car.speed <= tuning::kStuckSpeedThreshold) {
-        engine.blockedSeconds += dt;
-    } else if (!collided) {
-        engine.blockedSeconds = 0.0f;
-    }
+    // Edge contact is not an anti-stuck condition; actor overlaps remain recoverable.
+    if (trafficCollision && throttle >= tuning::kStuckThrottleThreshold &&
+        car.speed <= tuning::kStuckSpeedThreshold) engine.blockedSeconds += dt;
+    else if (!trafficCollision) engine.blockedSeconds = 0.0f;
     if (engine.blockedSeconds >= tuning::kStuckCollisionSeconds) {
         engine.respawning = true;
         engine.respawnElapsed = 0.0f;
@@ -1467,6 +1776,31 @@ extern "C" void android_main(android_app* app) {
         ? "native: selected vehicle loaded"
         : "native: selected vehicle fallback loaded");
 
+    engine.trackMapLoaded = loadGlbModel(
+        assets, "low_poly_race_track.glb", engine.trackMap);
+    if (engine.trackMapLoaded) {
+        float minX = 0.0f, maxX = 0.0f, minZ = 0.0f, maxZ = 0.0f;
+        if (calculateModelBoundsXZ(engine.trackMap, minX, maxX, minZ, maxZ)) {
+            engine.arenaMinX = minX; engine.arenaMaxX = maxX;
+            engine.arenaMinZ = minZ; engine.arenaMaxZ = maxZ;
+            engine.lastSafeX = std::clamp(0.0f,
+                minX + tuning::kVehicleCollisionRadius + 2.0f,
+                maxX - tuning::kVehicleCollisionRadius - 2.0f);
+            engine.lastSafeZ = std::clamp(0.0f,
+                minZ + tuning::kVehicleCollisionRadius + 2.0f,
+                maxZ - tuning::kVehicleCollisionRadius - 2.0f);
+            engine.vehicle.x = engine.lastSafeX;
+            engine.vehicle.z = engine.lastSafeZ;
+            LOGI("Track ready: X[%.2f, %.2f] Z[%.2f, %.2f], %zu meshes",
+                 minX, maxX, minZ, maxZ, engine.trackMap.parts.size());
+        } else {
+            engine.trackMapLoaded = false;
+            LOGW("Track GLB has invalid bounds; using fallback practice arena");
+        }
+    } else {
+        LOGW("low_poly_race_track.glb not found/invalid; using fallback practice arena");
+    }
+
     writeStartupStage("native: audio asset loading started");
     AudioAssetMap audioMap;
     (void)loadAudioAssetMap(assets, "audio/audio_map.json", audioMap);
@@ -1592,8 +1926,8 @@ extern "C" void android_main(android_app* app) {
         }
 
         if (!engine.renderer.ready && engine.egl.context != EGL_NO_CONTEXT) {
-            if (!initializeRenderer(engine.playerCar, engine.particles,
-                                    engine.renderer)) {
+            if (!initializeRenderer(engine.playerCar, engine.trackMap,
+                                    engine.particles, engine.renderer)) {
                 writeStartupStage("native: shader or renderer initialization failed");
                 LOGE("Vehicle renderer initialization failed; clear-only fallback active");
             }
@@ -1690,6 +2024,13 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_drezz_neondrift_MainActivity_nativeSetGraphicsOptions(JNIEnv*,jclass,jboolean fxaa,jboolean msaa){
     gFxaaEnabled.store(fxaa==JNI_TRUE,std::memory_order_relaxed);
     gMsaaEnabled.store(msaa==JNI_TRUE,std::memory_order_relaxed);
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_drezz_neondrift_MainActivity_nativeSetVisualOptions(
+    JNIEnv*, jclass, jint shadowQuality, jboolean sgsrEnabled) {
+    gShadowQuality.store(std::clamp(static_cast<int>(shadowQuality), 0, 2),
+                         std::memory_order_relaxed);
+    gSgsrEnabled.store(sgsrEnabled == JNI_TRUE, std::memory_order_relaxed);
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_drezz_neondrift_MainActivity_nativeSetCameraOffset(JNIEnv*,jclass,jfloat x,jfloat z){
